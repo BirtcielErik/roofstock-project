@@ -1,0 +1,431 @@
+<!doctype html>
+<!--
+  PROTOTYPE — THROWAWAY CODE. Not part of the Django app.
+  Question: How should the Analytics page's four panels be laid out and explored?
+  Open directly in a browser. Demo data is generated in memory (fixed random seed).
+-->
+<html lang="en" data-theme="business">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PROTOTYPE — RoofStock Analytics UI</title>
+<link href="https://cdn.jsdelivr.net/npm/daisyui@5" rel="stylesheet" type="text/css" />
+<link href="https://cdn.jsdelivr.net/npm/daisyui@5/themes.css" rel="stylesheet" type="text/css" />
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<style>
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .num { font-variant-numeric: tabular-nums; }
+  .proto { font-family: ui-monospace, Consolas, monospace; background:#fde047; color:#111;
+           border:2px dashed #111; border-radius:6px; z-index:9999; font-size:12px; }
+  .proto button, .proto select { background:#fff; color:#111; border:1px solid #111; border-radius:4px; padding:2px 8px; }
+  .proto pre { background:#fffbe0; color:#111; padding:8px; border-radius:4px; white-space:pre-wrap; }
+  th button { all: unset; cursor: pointer; }
+</style>
+</head>
+<body class="min-h-screen">
+<div id="app"></div>
+
+<div class="proto" style="position:fixed;left:12px;bottom:12px;padding:8px 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;max-width:calc(100vw - 24px)">
+  <b>PROTOTYPE</b>
+  <button data-act="prev" title="Previous (←)">←</button>
+  <span id="variant-label"></span>
+  <button data-act="next" title="Next (→)">→</button>
+  <label>view as
+    <select data-act="role"><option value="manager">manager</option><option value="warehouse">warehouse</option></select>
+  </label>
+  <button data-act="state">state</button>
+</div>
+<div id="state-panel" class="proto" style="position:fixed;right:12px;bottom:12px;width:420px;max-width:calc(100vw - 24px);max-height:70vh;overflow:auto;padding:8px;display:none"></div>
+
+<script>
+// ================= Demo data (fixed seed so it's the same every load) =================
+function rng(seed){ return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const R = rng(42), pick = a => a[Math.floor(R() * a.length)], ri = (a, b) => a + Math.floor(R() * (b - a + 1));
+const DAY = 86400000, TODAY = new Date(2026, 10, 30).getTime();
+
+const PRODUCTS = [
+  {id:1, name:'GAF Timberline HDZ Shingles', unit:'bundle', price:42.5, thr:30, shingle:true, v:[['Charcoal',212],['Weathered Wood',64],['Pewter Gray',41],['Barkwood',18],['Hickory',9,true]]},
+  {id:2, name:'GAF Seal-A-Ridge Ridge Cap', unit:'bundle', price:68, thr:10, shingle:true, v:[['Charcoal',22],['Weathered Wood',7],['Pewter Gray',11]]},
+  {id:3, name:'Owens Corning Duration Shingles', unit:'bundle', price:41, thr:30, shingle:true, v:[['Onyx Black',96],['Driftwood',38],['Estate Gray',120]]},
+  {id:4, name:'GAF Pro-Start Starter Strip', unit:'bundle', price:54, thr:10, v:[['',14]]},
+  {id:5, name:'GAF FeltBuster Synthetic Underlayment', unit:'roll', price:95, thr:10, v:[['',26]]},
+  {id:6, name:'GAF WeatherWatch Ice & Water Shield', unit:'roll', price:118, thr:10, v:[['',-3]]},
+  {id:7, name:'Drip Edge 10 ft', unit:'piece', price:9.75, thr:40, v:[['White',150],['Brown',52],['Black',90]]},
+  {id:8, name:'Coil Roofing Nails 1-1/4"', unit:'box', price:38, thr:10, v:[['',31]]},
+  {id:9, name:'Pipe Boot 3"', unit:'each', price:14, thr:10, v:[['',44]]},
+  {id:10, name:'Cobra Ridge Vent 4 ft', unit:'piece', price:16.5, thr:10, v:[['',12]]},
+];
+const VMAP = {};
+PRODUCTS.forEach(p => { p.variants = p.v.map(([color, qty, archived], i) => {
+  const v = {id: p.id * 100 + i + 1, p, color, onHand: qty, archived: !!archived}; VMAP[v.id] = v; return v; }); });
+const vFind = (pid, color) => PRODUCTS.find(p => p.id === pid).variants.find(v => v.color === color);
+const RIDGE = {'Charcoal':'Charcoal','Weathered Wood':'Weathered Wood','Pewter Gray':'Pewter Gray','Barkwood':'Weathered Wood','Hickory':'Weathered Wood',
+               'Onyx Black':'Charcoal','Driftwood':'Weathered Wood','Estate Gray':'Pewter Gray'};
+
+const SURN = ['Henderson','Alvarez','Nguyen','Patel','Okafor','Schmidt','Brooks','Ramirez','Coleman','Fischer','Tran','Delgado','Whitaker','Morrison',
+  'Castillo','Pruitt','Harmon','Yates','Bishop','Kowalski','Ibarra','Lindqvist','Mercer','Sato','Valdez','Garrison','Holloway','Quinn','Reyes',
+  'Thornton','Underwood','Vance','Weller','Zamora','Abbott','Becker','Carver','Dunn','Ellison','Foley'];
+const FIRST = ['Mark','Rosa','Linh','Dev','Ada','Karl','Tasha','Luis','Jim','Greta','Minh','Ana','Cole','Beth'];
+const JOBS = [], LINES = [];
+SURN.forEach((s, i) => {
+  const kind = R() < 0.25 ? 'Repair' : R() < 0.15 ? 'Commercial' : pick(['Reroof','Hail Claim','Wind Claim']);
+  const squares = kind === 'Repair' ? ri(2, 6) : kind === 'Commercial' ? ri(60, 110) : ri(18, 42);
+  const start = TODAY - ri(1, 180) * DAY;
+  const job = {id: i + 1, name: `${s.slice(0,3).toUpperCase()}-${String(1000 + ri(0, 8999))} ${s} ${kind === 'Commercial' ? 'Plaza' : kind}`,
+               customer: kind === 'Commercial' ? `${s} Properties LLC` : `${pick(FIRST)} ${s}`, start};
+  JOBS.push(job);
+  const shP = R() < 0.6 ? 1 : 3;
+  const sh = pick(PRODUCTS.find(p => p.id === shP).variants.filter(v => kind === 'Repair' || !v.archived));
+  const dripColor = pick(['White','Brown','Black']);
+  const add = (day, vid, qty) => { if (!qty) return; const d = start + day * DAY; if (d > TODAY) return;
+    const v = VMAP[vid]; const price = v.p.price * (v.p.shingle && d < new Date(2026, 8, 1).getTime() ? 0.94 : 1);
+    LINES.push({date: d, job: job.id, vid, qty, unitPrice: +price.toFixed(2)}); };
+  if (kind === 'Repair') {
+    add(0, sh.id, squares * 3); add(0, vFind(2, RIDGE[sh.color]).id, ri(1, 2)); add(0, 801, 1);
+    if (R() < 0.4) add(ri(3, 8), sh.id, -ri(1, 3));
+  } else {
+    add(0, 501, Math.ceil(squares / 10)); add(0, 601, Math.ceil(squares / 15)); add(0, vFind(7, dripColor).id, Math.ceil(squares * 1.2));
+    add(0, 401, Math.ceil(squares / 12)); add(0, 801, Math.ceil(squares / 8));
+    const d2 = ri(1, 3);
+    add(d2, sh.id, squares * 3 + ri(1, 5)); add(d2, vFind(2, RIDGE[sh.color]).id, Math.ceil(squares / 6));
+    add(d2, 901, ri(1, 4)); add(d2, 1001, ri(2, 10));
+    if (R() < 0.6) { const d3 = d2 + ri(4, 10); add(d3, sh.id, -ri(2, 7)); add(d3, vFind(2, RIDGE[sh.color]).id, -ri(0, 2)); add(d3, vFind(7, dripColor).id, -ri(0, 4)); }
+  }
+  job.last = Math.max(start, ...LINES.filter(l => l.job === job.id).map(l => l.date));
+  job.status = job.last < TODAY - 21 * DAY ? 'Closed' : 'Active';
+});
+const JMAP = Object.fromEntries(JOBS.map(j => [j.id, j]));
+
+// ================= UI state =================
+const VARIANTS = {A:'Dashboard grid', B:'Tabbed reports', C:'Reorder-first + product drill-down'};
+const KEYS = Object.keys(VARIANTS);
+const S = { variant: localStorage.getItem('rs-an-variant') || 'A', role: localStorage.getItem('rs-an-role') || 'manager',
+  range: '90', product: '', tab: 'usage', sel: null, tables: {}, sort: {}, showState: false };
+const RANGES = {'30':'Last 30 days', '90':'Last 90 days', '182':'Last 6 months', 'ytd':'Year to date'};
+
+// ================= Helpers =================
+const h = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const money = n => n.toLocaleString('en-US', {style:'currency', currency:'USD', maximumFractionDigits:0});
+const kmoney = n => Math.abs(n) >= 1000 ? '$' + (n / 1000).toFixed(n >= 10000 ? 0 : 1) + 'k' : '$' + Math.round(n);
+const int = n => Math.round(n).toLocaleString('en-US');
+const fdate = d => new Date(d).toLocaleDateString('en-US', {month:'short', day:'numeric'});
+const vlabel = v => v.p.name + (v.color ? ' — ' + v.color : '');
+const fromDate = () => S.range === 'ytd' ? new Date(2026, 0, 1).getTime() : TODAY - (+S.range) * DAY;
+const P = id => PRODUCTS.find(p => p.id === id);
+
+// ================= The queries (what analytics/queries.py would do) =================
+function compute(){
+  const from = fromDate(), pid = S.product ? +S.product : null;
+  const lines = LINES.filter(l => l.date >= from && (!pid || VMAP[l.vid].p.id === pid));
+  const cost = l => l.qty * l.unitPrice;
+  // per product & per variant
+  const prod = {}, varr = {};
+  lines.forEach(l => { const v = VMAP[l.vid];
+    const a = varr[v.id] ||= {v, sent:0, ret:0, net:0, cost:0};
+    a.net += l.qty; a.cost += cost(l); if (l.qty > 0) a.sent += l.qty; else a.ret -= l.qty;
+    const b = prod[v.p.id] ||= {p:v.p, sent:0, ret:0, net:0, cost:0, retCost:0};
+    b.net += l.qty; b.cost += cost(l); if (l.qty > 0) b.sent += l.qty; else { b.ret -= l.qty; b.retCost -= cost(l); } });
+  const products = Object.values(prod).sort((a, b) => b.cost - a.cost);
+  const variants = Object.values(varr).sort((a, b) => b.cost - a.cost);
+  // weekly series (cost, plus units when a single product is selected)
+  const nW = Math.max(1, Math.ceil((TODAY - from) / (7 * DAY)));
+  const weeks = Array.from({length: nW}, (_, i) => ({start: from + i * 7 * DAY, cost:0, units:0}));
+  lines.forEach(l => { const w = weeks[Math.min(nW - 1, Math.floor((l.date - from) / (7 * DAY)))]; w.cost += cost(l); w.units += l.qty; });
+  // per job
+  const jobs = {};
+  lines.forEach(l => { const j = jobs[l.job] ||= {job: JMAP[l.job], cost:0, retCost:0, orders:new Set(), last:0};
+    j.cost += cost(l); if (l.qty < 0) j.retCost -= cost(l); j.orders.add(l.date); j.last = Math.max(j.last, l.date); });
+  const jobRows = Object.values(jobs).map(j => ({...j, orders: j.orders.size})).sort((a, b) => b.cost - a.cost);
+  // reorder: always uses the last 8 weeks, ignores the date filter on purpose
+  const recent = LINES.filter(l => l.date >= TODAY - 56 * DAY);
+  const reorder = Object.values(VMAP).filter(v => !v.archived && (!pid || v.p.id === pid)).map(v => {
+    const net8 = recent.filter(l => l.vid === v.id).reduce((a, l) => a + l.qty, 0);
+    const avg = Math.max(0, net8 / 8), wl = avg > 0 ? v.onHand / avg : Infinity;
+    const status = v.onHand < 0 ? 'negative' : v.onHand <= v.p.thr ? 'low' : wl < 3 ? 'soon' : 'ok';
+    return {v, avg, wl, status, spark: weeklyUnits(v.id, 12)};
+  }).sort((a, b) => ({negative:0, low:1, soon:2, ok:3}[a.status] - {negative:0, low:1, soon:2, ok:3}[b.status]) || a.wl - b.wl);
+  const total = lines.reduce((a, l) => a + cost(l), 0);
+  const retTotal = lines.filter(l => l.qty < 0).reduce((a, l) => a - cost(l), 0);
+  const sentTotal = lines.filter(l => l.qty > 0).reduce((a, l) => a + cost(l), 0);
+  const orderCount = new Set(lines.map(l => l.job + ':' + l.date)).size;
+  return {from, lines, products, variants, weeks, jobRows, reorder, total, retTotal, sentTotal, orderCount,
+          jobsSupplied: jobRows.length, attention: reorder.filter(r => r.status !== 'ok')};
+}
+function weeklyUnits(vid, n){ const from = TODAY - n * 7 * DAY, out = Array(n).fill(0);
+  LINES.forEach(l => { if (l.vid === vid && l.date >= from) out[Math.min(n - 1, Math.floor((l.date - from) / (7 * DAY)))] += l.qty; }); return out; }
+
+// ================= Status (icon + label, never color alone) =================
+const STATUS = { negative:['badge-error','✖ Negative'], low:['badge-warning','⚠ Low'], soon:['badge-accent','▼ < 3 wks left'], ok:['badge-ghost','✓ OK'] };
+const statusBadge = s => `<span class="badge badge-sm whitespace-nowrap ${STATUS[s][0]}">${STATUS[s][1]}</span>`;
+const weeksLeft = r => r.wl === Infinity ? '<span class="opacity-50">no recent use</span>' : r.wl < 0 ? '—' : r.wl.toFixed(1) + ' wks';
+
+// ================= Charts (dark-mode steps from the dataviz reference palette) =================
+const C = {s1:'#338ced', s1hover:'#519ced', grid:'#303030', axis:'#474747', ink:'#efefef', ink2:'#9c9c9c'};
+Chart.defaults.color = C.ink2; Chart.defaults.borderColor = C.grid;
+Chart.defaults.font.family = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+Chart.register({id:'crosshair', afterDatasetsDraw(ch){ if (ch.config.type !== 'line') return; const a = ch.tooltip?.getActiveElements?.();
+  if (!a || !a.length) return; const x = a[0].element.x, {top, bottom} = ch.chartArea, ctx = ch.ctx;
+  ctx.save(); ctx.strokeStyle = C.ink2; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bottom); ctx.stroke(); ctx.restore(); }});
+let CHARTS = [], MOUNTS = [];
+const tooltip = fmt => ({backgroundColor:'#0b0b0b', borderColor:'rgba(255,255,255,0.1)', borderWidth:1, titleColor:C.ink2, bodyColor:C.ink,
+  bodyFont:{weight:'bold'}, padding:8, displayColors:false, callbacks:{label: c => fmt(c.raw)}});
+function barH(el, labels, values, fmt){
+  CHARTS.push(new Chart(el, {type:'bar', data:{labels, datasets:[{data:values, backgroundColor:C.s1, hoverBackgroundColor:C.s1hover,
+    borderRadius:4, borderSkipped:'start', barPercentage:0.75, categoryPercentage:0.9, maxBarThickness:18}]},
+    options:{indexAxis:'y', responsive:true, maintainAspectRatio:false, plugins:{legend:{display:false}, tooltip:tooltip(fmt)},
+      scales:{x:{grid:{color:C.grid}, border:{color:C.axis}, ticks:{callback:v => fmt(v)}},
+              y:{grid:{display:false}, border:{color:C.axis}, ticks:{color:C.ink, callback(v){ const s = this.getLabelForValue(v); return s.length > 30 ? s.slice(0, 29) + '…' : s; }}}}}}));
+}
+function lineChart(el, labels, values, fmt){
+  CHARTS.push(new Chart(el, {type:'line', data:{labels, datasets:[{data:values, borderColor:C.s1, backgroundColor:C.s1, borderWidth:2,
+    pointRadius:0, pointHoverRadius:5, pointHoverBorderColor:'#191919', pointHoverBorderWidth:2, cubicInterpolationMode:'monotone'}]},
+    options:{responsive:true, maintainAspectRatio:false, interaction:{mode:'index', intersect:false},
+      plugins:{legend:{display:false}, tooltip:tooltip(fmt)},
+      scales:{x:{grid:{display:false}, border:{color:C.axis}}, y:{beginAtZero:true, grid:{color:C.grid}, border:{display:false}, ticks:{callback:v => fmt(v)}}}}}));
+}
+function spark(vals){ const w = 90, hgt = 24, mx = Math.max(1, ...vals), mn = Math.min(0, ...vals);
+  const pts = vals.map((v, i) => `${(i / (vals.length - 1)) * w},${hgt - 2 - ((v - mn) / (mx - mn || 1)) * (hgt - 4)}`).join(' ');
+  return `<svg width="${w}" height="${hgt}" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="${C.s1}" stroke-width="1.5" stroke-linejoin="round"/></svg>`; }
+
+// ================= Sortable table =================
+function table(id, cols, rows, opts = {}){
+  const s = S.sort[id] || {k: opts.sortKey || cols[0].k, d: opts.sortDir || -1};
+  const sorted = [...rows].sort((a, b) => { const x = a[s.k], y = b[s.k]; return (typeof x === 'string' ? x.localeCompare(y) : (x - y)) * s.d; });
+  const shown = opts.limit ? sorted.slice(0, opts.limit) : sorted;
+  return `<table class="table table-sm ${opts.zebra ? 'table-zebra' : ''}"><thead><tr>${cols.map(c => `<th class="${c.num ? 'text-right' : ''}">
+      <button data-act="sort" data-id="${id}" data-k="${c.k}">${c.label}${s.k === c.k ? (s.d > 0 ? ' ▲' : ' ▼') : ''}</button></th>`).join('')}</tr></thead>
+    <tbody>${shown.map(r => `<tr ${opts.rowAttr ? opts.rowAttr(r) : ''}>${cols.map(c => `<td class="${c.num ? 'text-right num' : ''}">${c.f ? c.f(r) : h(r[c.k])}</td>`).join('')}</tr>`).join('')
+      || `<tr><td colspan="${cols.length}" class="opacity-60 text-center py-4">No data in this range.</td></tr>`}</tbody></table>
+    ${opts.limit && rows.length > opts.limit ? `<div class="text-xs opacity-60 mt-1">Showing top ${opts.limit} of ${rows.length}</div>` : ''}`;
+}
+// Column sets shared by all variants
+const productRows = d => d.products.map(x => ({name:x.p.name, unit:x.p.unit, sent:x.sent, ret:x.ret, net:x.net, cost:x.cost, retPct: x.cost ? x.retCost / (x.cost + x.retCost) : 0, pid:x.p.id}));
+const productCols = [
+  {k:'name', label:'Product', f:r => h(r.name)}, {k:'net', label:'Net used', num:1, f:r => `${int(r.net)} <span class="opacity-60 text-xs">${r.unit}s</span>`},
+  {k:'sent', label:'Sent', num:1, f:r => int(r.sent)}, {k:'ret', label:'Returned', num:1, f:r => int(r.ret)},
+  {k:'retPct', label:'Return %', num:1, f:r => (r.retPct * 100).toFixed(1) + '%'}, {k:'cost', label:'Material cost', num:1, f:r => money(r.cost)}];
+const variantRows = d => d.variants.map(x => ({name:vlabel(x.v), unit:x.v.p.unit, sent:x.sent, ret:x.ret, net:x.net, cost:x.cost}));
+const variantCols = [{k:'name', label:'Product — color', f:r => h(r.name)}, {k:'net', label:'Net used', num:1, f:r => `${int(r.net)} <span class="opacity-60 text-xs">${r.unit}s</span>`},
+  {k:'sent', label:'Sent', num:1, f:r => int(r.sent)}, {k:'ret', label:'Returned', num:1, f:r => int(r.ret)}, {k:'cost', label:'Material cost', num:1, f:r => money(r.cost)}];
+const jobRowsT = d => d.jobRows.map(j => ({name:j.job.name, customer:j.job.customer, status:j.job.status, orders:j.orders, cost:j.cost, retCost:j.retCost, last:j.last}));
+const jobCols = [{k:'name', label:'Job', f:r => `<div class="font-medium">${h(r.name)}</div><div class="text-xs opacity-60">${h(r.customer)}</div>`},
+  {k:'status', label:'Status', f:r => `<span class="badge badge-sm ${r.status === 'Active' ? 'badge-success badge-outline' : 'badge-ghost'}">${r.status}</span>`},
+  {k:'orders', label:'Orders', num:1}, {k:'retCost', label:'Returned', num:1, f:r => money(r.retCost)},
+  {k:'cost', label:'Net material cost', num:1, f:r => `<b>${money(r.cost)}</b>`}, {k:'last', label:'Last delivery', num:1, f:r => fdate(r.last)}];
+const reorderRows = list => list.map(r => ({name:vlabel(r.v), unit:r.v.p.unit, status:r.status, st:{negative:0, low:1, soon:2, ok:3}[r.status],
+  onHand:r.v.onHand, thr:r.v.p.thr, avg:r.avg, wl:r.wl === Infinity ? 9999 : r.wl, spark:r.spark, r}));
+const reorderCols = [{k:'name', label:'Product — color', f:x => h(x.name)}, {k:'st', label:'Status', f:x => statusBadge(x.status)},
+  {k:'onHand', label:'On hand', num:1, f:x => `${int(x.onHand)} <span class="opacity-60 text-xs">${x.unit}s</span>`}, {k:'thr', label:'Threshold', num:1},
+  {k:'avg', label:'Avg / week', num:1, f:x => x.avg.toFixed(1)}, {k:'wl', label:'Weeks left', num:1, f:x => weeksLeft(x.r)}];
+
+// ================= Shared page parts =================
+function navbar(){
+  const items = ['Inventory','Jobs','Material Orders'].concat(S.role === 'manager' ? ['Supplier Receipts','Analytics'] : []);
+  return `<div class="navbar bg-base-200 border-b border-base-content/10 px-4">
+    <div class="flex-1 gap-6 flex items-center"><span class="text-xl font-bold">RoofStock</span>
+      <ul class="menu menu-horizontal px-1 hidden md:flex">${items.map(i => `<li><a class="${i === 'Analytics' ? 'menu-active' : ''}">${i}</a></li>`).join('')}</ul></div>
+    <div class="flex-none text-sm flex items-center gap-2"><div class="avatar avatar-placeholder"><div class="bg-neutral text-neutral-content w-8 rounded-full"><span>${S.role[0].toUpperCase()}</span></div></div>
+      ${S.role === 'manager' ? 'manager · Manager' : 'user · Warehouse'}</div></div>`;
+}
+function filters(){
+  return `<div class="flex flex-wrap items-center gap-3 mb-5">
+    <div class="join">${Object.entries(RANGES).map(([k, v]) => `<button class="btn btn-sm join-item ${S.range === k ? 'btn-primary' : ''}" data-act="range" data-r="${k}">${S.range === k ? '✓ ' : ''}${v}</button>`).join('')}</div>
+    <select class="select select-sm w-64" data-act="product"><option value="">All products</option>
+      ${PRODUCTS.map(p => `<option value="${p.id}" ${S.product == p.id ? 'selected' : ''}>${h(p.name)}</option>`).join('')}</select>
+    <span class="text-xs opacity-60">Through ${fdate(TODAY)}, 2026 · demo data starts ~Jun 1</span></div>`;
+}
+function stats(d){
+  const tile = (t, v, s) => `<div class="stat"><div class="stat-title">${t}</div><div class="stat-value text-2xl">${v}</div><div class="stat-desc">${s}</div></div>`;
+  return `<div class="stats stats-vertical sm:stats-horizontal bg-base-200 w-full mb-5">
+    ${tile('Net material cost', money(d.total), `${money(d.sentTotal)} sent − ${money(d.retTotal)} returned`)}
+    ${tile('Material orders', int(d.orderCount), RANGES[S.range].toLowerCase())}
+    ${tile('Jobs supplied', int(d.jobsSupplied), `${d.jobRows.filter(j => j.job.status === 'Active').length} still active`)}
+    ${tile('Return rate', d.sentTotal ? (d.retTotal / d.sentTotal * 100).toFixed(1) + '%' : '—', 'of material $ sent came back')}
+    ${tile('Need reordering', `${d.attention.length}`, `${d.attention.filter(r => r.status === 'negative').length} negative · ${d.attention.filter(r => r.status === 'low').length} low`)}</div>`;
+}
+const trendIsUnits = () => !!S.product;
+const trendFmt = () => trendIsUnits() ? (v => int(v) + ' ' + P(+S.product).unit + 's') : kmoney;
+const trendTitle = () => trendIsUnits() ? `Net ${P(+S.product).unit}s used per week` : 'Net material cost per week';
+// card with a Chart / Table toggle (the table view is the accessible, no-hover path)
+function vizCard(id, title, sub, mount, tableHTML, height = 280){
+  const tv = S.tables[id];
+  if (!tv) MOUNTS.push(() => mount(document.getElementById('cv-' + id)));
+  return `<div class="card bg-base-200"><div class="card-body p-4 gap-3">
+    <div class="flex justify-between items-start gap-2"><div><h3 class="font-semibold">${title}</h3><p class="text-xs opacity-60">${sub}</p></div>
+      <div class="join shrink-0"><button class="btn btn-xs join-item ${!tv ? 'btn-active' : ''}" data-act="tv" data-id="${id}" data-v="">Chart</button>
+        <button class="btn btn-xs join-item ${tv ? 'btn-active' : ''}" data-act="tv" data-id="${id}" data-v="1">Table</button></div></div>
+    ${tv ? `<div class="overflow-auto" style="max-height:${height + 40}px">${tableHTML}</div>` : `<div style="height:${height}px"><canvas id="cv-${id}" role="img" aria-label="${h(title)}"></canvas></div>`}
+  </div></div>`;
+}
+
+// ================= Variant A: everything on one dashboard =================
+function renderA(d){
+  const top = d.products.slice(0, 10), topJ = d.jobRows.slice(0, 10);
+  const usageTitle = S.product ? 'Net usage by color' : 'Top products by material cost';
+  const usageItems = S.product ? d.variants.map(x => ({l: x.v.color || 'Standard', v: x.cost})) : top.map(x => ({l: x.p.name, v: x.cost}));
+  return `${filters()}${stats(d)}
+  <div class="grid lg:grid-cols-2 gap-5">
+    ${vizCard('a-usage', usageTitle, 'Ranked by $ so bundles, rolls and boxes compare fairly. Table shows units.',
+       el => barH(el, usageItems.map(x => x.l), usageItems.map(x => x.v), kmoney),
+       S.product ? table('a-usage-t', variantCols, variantRows(d), {sortKey:'cost'}) : table('a-usage-t', productCols, productRows(d), {sortKey:'cost', limit:10}))}
+    ${vizCard('a-trend', trendTitle(), trendIsUnits() ? 'Sent minus returned, per week' : 'Pick one product above to see units instead of $',
+       el => lineChart(el, d.weeks.map(w => fdate(w.start)), d.weeks.map(w => trendIsUnits() ? w.units : w.cost), trendFmt()),
+       table('a-trend-t', [{k:'start', label:'Week of', f:r => fdate(r.start)}, {k:'cost', label:'Net cost', num:1, f:r => money(r.cost)}, {k:'units', label:'Net units', num:1, f:r => int(r.units)}], d.weeks, {sortKey:'start', sortDir:1}))}
+    ${vizCard('a-jobs', 'Material cost per job (top 10)', 'Uses the price saved on each order line',
+       el => barH(el, topJ.map(j => j.job.name), topJ.map(j => j.cost), kmoney),
+       table('a-jobs-t', jobCols, jobRowsT(d), {sortKey:'cost'}))}
+    <div class="card bg-base-200"><div class="card-body p-4 gap-3">
+      <div><h3 class="font-semibold">Reorder list</h3><p class="text-xs opacity-60">Low, negative, or under 3 weeks left at the last 8 weeks' pace (ignores the date filter)</p></div>
+      <div class="overflow-auto" style="max-height:320px">${table('a-reorder', reorderCols, reorderRows(d.attention), {sortKey:'st', sortDir:1})}</div>
+    </div></div>
+  </div>`;
+}
+
+// ================= Variant B: one report at a time, in tabs =================
+function renderB(d){
+  const tabs = [['usage','Product usage'], ['trend','Usage over time'], ['jobs','Job costing'], ['reorder',`Reorder <span class="badge badge-sm badge-warning ml-1">${d.attention.length}</span>`]];
+  let body = '';
+  if (S.tab === 'usage') {
+    const items = S.product ? d.variants.map(x => ({l: x.v.color || 'Standard', v: x.cost})) : d.products.map(x => ({l: x.p.name, v: x.cost}));
+    MOUNTS.push(() => barH(document.getElementById('cv-b'), items.map(x => x.l), items.map(x => x.v), kmoney));
+    body = `<p class="text-sm opacity-70 mb-3">Which materials are we spending the most on? Ranked by $; the table breaks it down by color and units.</p>
+      <div style="height:${Math.max(220, items.length * 30)}px" class="mb-6"><canvas id="cv-b" role="img" aria-label="Product usage"></canvas></div>
+      <div class="flex justify-between items-end mb-2"><h3 class="font-semibold">By product and color</h3><button class="btn btn-xs btn-ghost">⤓ Export CSV (stub)</button></div>
+      <div class="overflow-x-auto">${table('b-usage', variantCols, variantRows(d), {sortKey:'cost', zebra:1})}</div>`;
+  }
+  if (S.tab === 'trend') {
+    MOUNTS.push(() => lineChart(document.getElementById('cv-b'), d.weeks.map(w => fdate(w.start)), d.weeks.map(w => trendIsUnits() ? w.units : w.cost), trendFmt()));
+    body = `<p class="text-sm opacity-70 mb-3">${trendTitle()}. ${trendIsUnits() ? '' : 'Pick one product in the filter to switch to units.'}</p>
+      <div style="height:360px" class="mb-6"><canvas id="cv-b" role="img" aria-label="${trendTitle()}"></canvas></div>
+      <div class="overflow-x-auto">${table('b-trend', [{k:'start', label:'Week of', f:r => fdate(r.start)}, {k:'cost', label:'Net cost', num:1, f:r => money(r.cost)}, {k:'units', label:'Net units (mixed)', num:1, f:r => int(r.units)}], d.weeks, {sortKey:'start', sortDir:1, zebra:1})}</div>`;
+  }
+  if (S.tab === 'jobs') {
+    const top = d.jobRows.slice(0, 15);
+    MOUNTS.push(() => barH(document.getElementById('cv-b'), top.map(j => j.job.name), top.map(j => j.cost), kmoney));
+    body = `<p class="text-sm opacity-70 mb-3">Net material cost per job (sent − returned), using the price saved on each order line. Top 15 charted; every job in the table.</p>
+      <div style="height:${top.length * 28 + 40}px" class="mb-6"><canvas id="cv-b" role="img" aria-label="Job costing"></canvas></div>
+      <div class="flex justify-between items-end mb-2"><h3 class="font-semibold">All jobs with orders in range</h3><button class="btn btn-xs btn-ghost">⤓ Export CSV (stub)</button></div>
+      <div class="overflow-x-auto">${table('b-jobs', jobCols, jobRowsT(d), {sortKey:'cost', zebra:1})}</div>`;
+  }
+  if (S.tab === 'reorder') {
+    body = `<p class="text-sm opacity-70 mb-3">Every active color, worst first. Pace = average net use over the last 8 weeks (not affected by the date filter).</p>
+      <div class="overflow-x-auto">${table('b-reorder', reorderCols.concat([{k:'spark', label:'Last 12 wks', f:x => spark(x.spark)}]), reorderRows(d.reorder), {sortKey:'st', sortDir:1, zebra:1})}</div>`;
+  }
+  return `${filters()}${stats(d)}
+    <div role="tablist" class="tabs tabs-border mb-4">${tabs.map(([k, l]) => `<a role="tab" class="tab ${S.tab === k ? 'tab-active' : ''}" data-act="tab" data-t="${k}">${l}</a>`).join('')}</div>
+    <div class="card bg-base-200"><div class="card-body">${body}</div></div>`;
+}
+
+// ================= Variant C: act on reorders first, then drill into a product =================
+function renderC(d){
+  const att = d.attention;
+  const prodRows = d.products.map(x => { const worst = d.reorder.filter(r => r.v.p.id === x.p.id)[0];
+    return {pid:x.p.id, name:x.p.name, unit:x.p.unit, net:x.net, cost:x.cost, colors:x.p.variants.filter(v => !v.archived).length,
+      spark: PRODUCTS.find(p => p.id === x.p.id).variants.reduce((acc, v) => weeklyUnits(v.id, 12).map((n, i) => n + (acc[i] || 0)), []),
+      st: worst ? {negative:0, low:1, soon:2, ok:3}[worst.status] : 3, status: worst ? worst.status : 'ok'}; });
+  if (!S.sel || !prodRows.find(r => r.pid === S.sel)) S.sel = prodRows[0]?.pid ?? null;
+  const p = S.sel && P(S.sel);
+  let detail = '<p class="opacity-60">No usage in this range.</p>';
+  if (p) {
+    const vrows = p.variants.map(v => { const a = d.variants.find(x => x.v.id === v.id) || {sent:0, ret:0, net:0, cost:0}; const r = d.reorder.find(x => x.v.id === v.id);
+      return {name: v.color || 'Standard', archived: v.archived, net: a.net, cost: a.cost, onHand: v.onHand, wl: r ? (r.wl === Infinity ? 9999 : r.wl) : 9999, r, unit: p.unit, st: r ? {negative:0, low:1, soon:2, ok:3}[r.status] : 4}; });
+    const pl = d.lines.filter(l => VMAP[l.vid].p.id === p.id), jobsUsing = {};
+    pl.forEach(l => { jobsUsing[l.job] = (jobsUsing[l.job] || 0) + l.qty; });
+    const topJobs = Object.entries(jobsUsing).sort((a, b) => b[1] - a[1]).slice(0, 6);
+    const wk = d.weeks.map(w => ({start: w.start, u: 0}));
+    pl.forEach(l => { wk[Math.min(wk.length - 1, Math.floor((l.date - d.from) / (7 * DAY)))].u += l.qty; });
+    MOUNTS.push(() => lineChart(document.getElementById('cv-c'), wk.map(w => fdate(w.start)), wk.map(w => w.u), v => int(v) + ' ' + p.unit + 's'));
+    detail = `<div class="flex justify-between items-start gap-2"><div><h2 class="text-lg font-bold">${h(p.name)}</h2>
+        <div class="text-xs opacity-60">per ${p.unit} · cost ${money(p.price)} · threshold ${p.thr}</div></div>
+        ${p.variants.length > 1 ? `<span class="badge badge-info badge-sm">${p.variants.filter(v => !v.archived).length} colors</span>` : ''}</div>
+      <div><h3 class="text-sm font-semibold mt-2 mb-1">Net ${p.unit}s used per week</h3><div style="height:180px"><canvas id="cv-c" role="img" aria-label="Weekly usage"></canvas></div></div>
+      <div class="overflow-x-auto"><h3 class="text-sm font-semibold mb-1">By color</h3>${table('c-colors', [
+        {k:'name', label:'Color', f:x => `${h(x.name)} ${x.archived ? '<span class="badge badge-xs badge-warning">archived</span>' : ''}`},
+        {k:'st', label:'Status', f:x => x.r ? statusBadge(x.r.status) : '<span class="opacity-50">archived</span>'},
+        {k:'net', label:'Net used', num:1, f:x => int(x.net)}, {k:'onHand', label:'On hand', num:1, f:x => int(x.onHand)},
+        {k:'wl', label:'Weeks left', num:1, f:x => x.r ? weeksLeft(x.r) : '—'}, {k:'cost', label:'Cost', num:1, f:x => money(x.cost)}], vrows, {sortKey:'net'})}</div>
+      <div><h3 class="text-sm font-semibold mb-1">Jobs that used the most</h3>
+        <ul class="text-sm divide-y divide-base-content/10">${topJobs.map(([jid, q]) => `<li class="py-1.5 flex justify-between"><span>${h(JMAP[jid].name)}</span><span class="num">${int(q)} ${p.unit}s</span></li>`).join('') || '<li class="opacity-60">None</li>'}</ul></div>`;
+  }
+  return `${filters()}
+  <section class="mb-6">
+    <div class="flex items-baseline gap-3 mb-2"><h2 class="text-lg font-bold">Needs attention</h2><span class="text-xs opacity-60">${att.length} colors · pace from the last 8 weeks</span></div>
+    <div class="flex gap-3 overflow-x-auto pb-2">${att.map(r => `
+      <button class="card bg-base-200 w-56 shrink-0 text-left hover:bg-base-300" data-act="sel" data-p="${r.v.p.id}"><div class="card-body p-3 gap-1">
+        ${statusBadge(r.status)}<div class="font-medium text-sm leading-tight mt-1">${h(vlabel(r.v))}</div>
+        <div class="text-xs opacity-70 num">${int(r.v.onHand)} ${r.v.p.unit}s on hand · threshold ${r.v.p.thr}</div>
+        <div class="text-xs opacity-70">${weeksLeft(r)} at ${r.avg.toFixed(1)}/wk</div></div></button>`).join('') || '<p class="opacity-60 text-sm">Nothing needs reordering 🎉</p>'}</div>
+  </section>
+  <div class="grid xl:grid-cols-[1fr_480px] gap-5 items-start">
+    <div class="card bg-base-200"><div class="card-body p-4">
+      <div class="flex justify-between items-baseline"><h2 class="font-bold">Products</h2><span class="text-xs opacity-60">Click a row to drill in · ${money(d.total)} net in range</span></div>
+      <div class="overflow-x-auto">${table('c-products', [
+        {k:'name', label:'Product', f:r => `<div class="font-medium">${h(r.name)}</div>${r.colors > 1 ? `<div class="text-xs opacity-60">${r.colors} colors</div>` : ''}`},
+        {k:'st', label:'Stock', f:r => statusBadge(r.status)},
+        {k:'net', label:'Net used', num:1, f:r => `${int(r.net)} <span class="opacity-60 text-xs">${r.unit}s</span>`},
+        {k:'cost', label:'Cost', num:1, f:r => money(r.cost)}, {k:'spark', label:'Last 12 wks', f:r => spark(r.spark)}],
+        prodRows, {sortKey:'cost', rowAttr: r => `class="cursor-pointer hover ${r.pid === S.sel ? 'bg-primary/15' : ''}" data-act="sel" data-p="${r.pid}"`})}</div>
+    </div></div>
+    <div class="card bg-base-200 xl:sticky xl:top-4"><div class="card-body p-4 gap-3">${detail}</div></div>
+  </div>
+  <section class="mt-6"><div class="card bg-base-200"><div class="card-body p-4">
+    <div class="flex justify-between items-baseline"><h2 class="font-bold">Job costing</h2><span class="text-xs opacity-60">Net material cost per job, saved line prices</span></div>
+    <div class="overflow-x-auto">${table('c-jobs', jobCols, jobRowsT(d), {sortKey:'cost', limit:12})}</div></div></div></section>`;
+}
+
+// ================= Render =================
+function render(){
+  CHARTS.forEach(c => c.destroy()); CHARTS = []; MOUNTS = [];
+  const d = compute();
+  let main;
+  if (S.role !== 'manager') main = `<div class="card bg-base-200 max-w-lg mx-auto mt-16"><div class="card-body items-center text-center">
+      <div class="text-5xl">🔒</div><h1 class="card-title">403: Managers only</h1><p class="opacity-70">Analytics shows material costs, so it's limited to managers. The Analytics link is also hidden from the navbar.</p></div></div>`;
+  else main = `<h1 class="text-2xl font-bold mb-4">Analytics</h1>` + ({A: renderA, B: renderB, C: renderC})[S.variant](d);
+  document.getElementById('app').innerHTML = `${navbar()}<main class="max-w-7xl mx-auto p-4 lg:p-6 pb-24">${main}</main>`;
+  MOUNTS.forEach(f => f());
+  document.getElementById('variant-label').textContent = `${S.variant}: ${VARIANTS[S.variant]}`;
+  document.querySelector('[data-act="role"]').value = S.role;
+  renderState(d);
+}
+function renderState(d){
+  const p = document.getElementById('state-panel'); p.style.display = S.showState ? 'block' : 'none'; if (!S.showState) return;
+  const state = {
+    filters: {range: RANGES[S.range], from: new Date(d.from).toDateString(), product: S.product ? P(+S.product).name : 'All'},
+    view: {variant: S.variant, tab: S.variant === 'B' ? S.tab : undefined, selectedProduct: S.variant === 'C' && S.sel ? P(S.sel).name : undefined},
+    totals: {netCost: Math.round(d.total), sent: Math.round(d.sentTotal), returned: Math.round(d.retTotal), orders: d.orderCount, jobs: d.jobsSupplied, linesInRange: d.lines.length},
+    top5Products: d.products.slice(0, 5).map(x => `${x.p.name}: ${money(x.cost)} (${x.net} ${x.p.unit}s)`),
+    top5Jobs: d.jobRows.slice(0, 5).map(j => `${j.job.name}: ${money(j.cost)}`),
+    needsAttention: d.attention.map(r => `${vlabel(r.v)}: ${r.status}, ${r.v.onHand} on hand, ${r.wl === Infinity ? '∞' : r.wl.toFixed(1)} wks`),
+    demoDataset: {jobs: JOBS.length, orderLines: LINES.length},
+  };
+  p.innerHTML = `<b>STATE (in memory)</b> <button data-act="state" style="float:right">close</button><pre>${h(JSON.stringify(state, null, 2))}</pre>`;
+}
+function go(dir){ S.variant = KEYS[(KEYS.indexOf(S.variant) + dir + KEYS.length) % KEYS.length]; localStorage.setItem('rs-an-variant', S.variant); render(); }
+
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-act]'); if (!t || t.tagName === 'SELECT') return;
+  const a = t.dataset.act;
+  if (a === 'prev') go(-1);
+  if (a === 'next') go(1);
+  if (a === 'state') { S.showState = !S.showState; renderState(compute()); }
+  if (a === 'range') { S.range = t.dataset.r; render(); }
+  if (a === 'tab') { S.tab = t.dataset.t; render(); }
+  if (a === 'tv') { S.tables[t.dataset.id] = !!t.dataset.v; render(); }
+  if (a === 'sel') { S.sel = +t.dataset.p; render(); }
+  if (a === 'sort') { const cur = S.sort[t.dataset.id], k = t.dataset.k; S.sort[t.dataset.id] = {k, d: cur && cur.k === k ? -cur.d : -1}; render(); }
+});
+document.addEventListener('change', e => {
+  const t = e.target, a = t.dataset.act;
+  if (a === 'product') { S.product = t.value; render(); }
+  if (a === 'role') { S.role = t.value; localStorage.setItem('rs-an-role', S.role); render(); }
+});
+document.addEventListener('keydown', e => {
+  if (['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName)) return;
+  if (e.key === 'ArrowLeft') go(-1); if (e.key === 'ArrowRight') go(1);
+});
+render();
+</script>
+</body>
+</html>

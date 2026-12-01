@@ -1,0 +1,475 @@
+<!doctype html>
+<!--
+  PROTOTYPE — THROWAWAY CODE. Not part of the Django app.
+  Question: What should the "New material order" screen (and app shell) look like?
+  Open this file directly in a browser. All data lives in memory; reload resets it.
+-->
+<html lang="en" data-theme="business">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PROTOTYPE — RoofStock material order UI</title>
+<link href="https://cdn.jsdelivr.net/npm/daisyui@5" rel="stylesheet" type="text/css" />
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+<style>
+  .proto { font-family: ui-monospace, Consolas, monospace; background:#fde047; color:#111;
+           border:2px dashed #111; border-radius:6px; z-index:9999; font-size:12px; }
+  .proto button, .proto select { background:#fff; color:#111; border:1px solid #111; border-radius:4px; padding:2px 8px; }
+  .proto pre { background:#fffbe0; color:#111; padding:8px; border-radius:4px; white-space:pre-wrap; }
+</style>
+</head>
+<body class="min-h-screen">
+<div id="app"></div>
+
+<!-- Prototype switcher: deliberately NOT styled like the app -->
+<div class="proto" style="position:fixed;left:12px;bottom:12px;padding:8px 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;max-width:calc(100vw - 24px)">
+  <b>PROTOTYPE</b>
+  <button data-act="prev" title="Previous (←)">←</button>
+  <span id="variant-label"></span>
+  <button data-act="next" title="Next (→)">→</button>
+  <label>view as
+    <select data-act="role">
+      <option value="manager">manager</option>
+      <option value="warehouse">warehouse</option>
+      <option value="crew_leader">crew_leader</option>
+    </select>
+  </label>
+  <button data-act="state">state</button>
+  <button data-act="reset">reset data</button>
+</div>
+<div id="state-panel" class="proto" style="position:fixed;right:12px;bottom:12px;width:420px;max-width:calc(100vw - 24px);max-height:70vh;overflow:auto;padding:8px;display:none"></div>
+
+<script>
+// ---------- Fake data ----------
+function freshProducts(){ return [
+  {id:1,name:'GAF Timberline HDZ Shingles',unit:'bundle',price:42.5,variants:[
+    {id:101,color:'Charcoal',qty:47},{id:102,color:'Weathered Wood',qty:32},{id:103,color:'Pewter Gray',qty:18},
+    {id:104,color:'Barkwood',qty:6},{id:105,color:'Hickory',qty:14,archived:true}]},
+  {id:2,name:'GAF Seal-A-Ridge Ridge Cap',unit:'bundle',price:68,variants:[
+    {id:201,color:'Charcoal',qty:12},{id:202,color:'Weathered Wood',qty:8},{id:203,color:'Pewter Gray',qty:2}]},
+  {id:3,name:'Owens Corning Duration Shingles',unit:'bundle',price:41,variants:[
+    {id:301,color:'Onyx Black',qty:25},{id:302,color:'Driftwood',qty:40},{id:303,color:'Estate Gray',qty:22}]},
+  {id:4,name:'GAF Pro-Start Starter Strip',unit:'bundle',price:54,variants:[{id:401,color:'',qty:20}]},
+  {id:5,name:'GAF FeltBuster Synthetic Underlayment',unit:'roll',price:95,variants:[{id:501,color:'',qty:22}]},
+  {id:6,name:'GAF WeatherWatch Ice & Water Shield',unit:'roll',price:118,variants:[{id:601,color:'',qty:15}]},
+  {id:7,name:'Drip Edge 10 ft',unit:'piece',price:9.75,variants:[
+    {id:701,color:'White',qty:120},{id:702,color:'Brown',qty:85},{id:703,color:'Black',qty:60}]},
+  {id:8,name:'Coil Roofing Nails 1-1/4"',unit:'box',price:38,variants:[{id:801,color:'',qty:30}]},
+  {id:9,name:'Pipe Boot 3"',unit:'each',price:14,variants:[{id:901,color:'',qty:44}]},
+  {id:10,name:'Cobra Ridge Vent 4 ft',unit:'piece',price:16.5,variants:[{id:1001,color:'',qty:3}]},
+];}
+const JOBS = [
+  {id:1,name:'HEN-2214 Henderson Reroof',customer:'Mark Henderson'},
+  {id:2,name:'CAN-0907 Canyon Ridge Apartments Bldg C',customer:'Canyon Ridge Mgmt LLC'},
+  {id:3,name:'ALV-1530 Alvarez Hail Claim',customer:'Rosa Alvarez'},
+  {id:4,name:'FBC-0012 First Baptist Fellowship Hall',customer:'First Baptist Church'},
+];
+const HEX = {'Charcoal':'#3a3a3a','Weathered Wood':'#7d6e5d','Pewter Gray':'#8a8d8f','Barkwood':'#5b4434','Hickory':'#8b5a2b',
+  'Onyx Black':'#111','Driftwood':'#a39382','Estate Gray':'#6e6e6e','White':'#f5f5f5','Brown':'#6b4423','Black':'#000'};
+const VARIANTS = {A:'Line table (formset + type-ahead)', B:'Catalog + cart', C:'Mobile step-by-step'};
+const KEYS = Object.keys(VARIANTS);
+
+let PRODUCTS, VMAP, seq = 1;
+function loadData(){ PRODUCTS = freshProducts(); VMAP = {};
+  PRODUCTS.forEach(p => p.variants.forEach(v => { v.p = p; VMAP[v.id] = v; })); }
+loadData();
+
+const S = {
+  variant: localStorage.getItem('rs-proto-variant') || 'A',
+  role: localStorage.getItem('rs-proto-role') || 'manager',
+  jobId: null, lines: [], includeArchived: false, tried: false, flash: null, saved: [],
+  bQuery: '', mode: 'send', cStep: 1, cQuery: '', cJobQ: '', cExpanded: null, showState: false,
+};
+
+// ---------- Helpers ----------
+const h = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const V = id => VMAP[id];
+const J = id => JOBS.find(j => j.id === id);
+const canPrice = () => S.role === 'manager';
+const money = n => n.toLocaleString('en-US', {style:'currency', currency:'USD'});
+const label = v => v.p.name + (v.color ? ' — ' + v.color : '');
+const colorText = v => v.color || 'Standard (single color)';
+const activeCount = p => p.variants.filter(v => !v.archived).length;
+const archivedBadge = '<span class="badge badge-xs badge-warning">archived</span>';
+const swatch = (v, big) => {
+  const sz = big ? 'w-6 h-6' : 'w-4 h-4';
+  return v.color
+    ? `<span class="inline-block ${sz} rounded-full border border-base-content/30 shrink-0" style="background:${HEX[v.color]||'#999'}"></span>`
+    : `<span class="inline-block ${sz} rounded-full border border-dashed border-base-content/30 shrink-0"></span>`;
+};
+const userName = () => ({manager:'manager · Manager', warehouse:'user · Warehouse', crew_leader:'crew · Crew leader'}[S.role]);
+function matches(v, q){ const hay = (v.p.name + ' ' + v.color).toLowerCase();
+  return q.toLowerCase().split(/\s+/).filter(Boolean).every(t => hay.includes(t)); }
+function search(q){ if (!q.trim()) return [];
+  return Object.values(VMAP).filter(v => (S.includeArchived || !v.archived) && matches(v, q)).slice(0, 8); }
+const lineById = id => S.lines.find(l => l.id == id);
+
+// ---------- Rules (what the real service function would enforce) ----------
+function validate(){
+  const errors = [], warnings = [], lineErr = {}, lineWarn = {};
+  if (!S.jobId) errors.push('Choose a job.');
+  if (!S.lines.length) errors.push('Add at least one line.');
+  const seen = {};
+  S.lines.forEach((l, i) => {
+    const n = i + 1;
+    if (!l.variantId) { lineErr[l.id] = 'Pick a product.'; return; }
+    const v = V(l.variantId);
+    if (seen[l.variantId]) lineErr[l.id] = `Same product/color as line ${seen[l.variantId]}. Combine them.`;
+    else seen[l.variantId] = n;
+    if (!lineErr[l.id] && (!Number.isInteger(l.qty) || l.qty === 0)) lineErr[l.id] = 'Qty must be a whole number other than 0.';
+    if (!lineErr[l.id] && v.archived && l.qty > 0) lineErr[l.id] = 'Archived. Can only be returned (negative qty).';
+    if (!lineErr[l.id] && v.qty - l.qty < 0) lineWarn[l.id] = `Stock will go negative (${v.qty} on hand → ${v.qty - l.qty}).`;
+  });
+  S.lines.forEach((l, i) => {
+    if (lineErr[l.id]) errors.push(`Line ${i+1}: ${lineErr[l.id]}`);
+    if (lineWarn[l.id]) warnings.push(`Line ${i+1} (${label(V(l.variantId))}): ${lineWarn[l.id]}`);
+  });
+  return {errors, warnings, lineErr, lineWarn};
+}
+
+function submit(){
+  const r = validate();
+  S.tried = true;
+  if (r.errors.length) { S.flash = {type:'error', msg:'Not saved. Fix the errors below.'}; return render(); }
+  const job = J(S.jobId);
+  const changes = S.lines.map(l => { const v = V(l.variantId), before = v.qty; v.qty -= l.qty; return `${label(v)}: ${before} → ${v.qty}`; });
+  const no = `MO-${1041 + S.saved.length}`;
+  S.saved.unshift({order:no, job:job.name, lines:S.lines.map(l => ({variant:label(V(l.variantId)), qty:l.qty})), warnings:r.warnings});
+  S.flash = {type:'success', msg:`${no} saved for ${job.name}. Inventory updated automatically:`, list:changes};
+  S.lines = []; S.jobId = null; S.tried = false; S.cStep = 1;
+  render();
+}
+
+function addOrBump(vId, d){
+  const l = S.lines.find(x => x.variantId === vId);
+  if (l) l.qty = (l.qty || 0) + d; else S.lines.push({id:seq++, variantId:vId, qty:d, query:''});
+  render();
+}
+
+// ---------- Shared fragments ----------
+function flashHTML(){
+  if (!S.flash) return '';
+  const cls = S.flash.type === 'success' ? 'alert-success' : 'alert-error';
+  return `<div role="alert" class="alert ${cls} alert-soft mb-4 text-sm items-start">
+    <div><div>${h(S.flash.msg)}</div>${S.flash.list ? `<ul class="list-disc ml-5 mt-1">${S.flash.list.map(x=>`<li>${h(x)}</li>`).join('')}</ul>` : ''}</div>
+    <button class="btn btn-ghost btn-xs" data-act="flashx">✕</button></div>`;
+}
+function afterHTML(l){
+  const v = l.variantId && V(l.variantId);
+  if (!v || !Number.isInteger(l.qty)) return '<span class="opacity-40">—</span>';
+  const a = v.qty - l.qty;
+  return `<span class="tabular-nums ${a < 0 ? 'text-warning font-bold' : ''}">${a}</span>`;
+}
+function extHTML(l){
+  const v = l.variantId && V(l.variantId);
+  return v && Number.isInteger(l.qty) ? `<span class="tabular-nums">${money(v.p.price * l.qty)}</span>` : '';
+}
+function msgHTML(l, r){
+  if (r.lineErr[l.id] && (l.variantId || S.tried)) return `<div class="text-error text-xs mt-1">✖ ${h(r.lineErr[l.id])}</div>`;
+  if (r.lineWarn[l.id]) return `<div class="text-warning text-xs mt-1">⚠ ${h(r.lineWarn[l.id])}</div>`;
+  if (l.qty < 0) return `<div class="text-info text-xs mt-1">↩ Return to shop (adds ${-l.qty} back to stock)</div>`;
+  return '';
+}
+function summaryHTML(r){
+  const qs = S.lines.filter(l => l.variantId && Number.isInteger(l.qty));
+  const out = qs.filter(l => l.qty > 0).reduce((a, l) => a + l.qty, 0);
+  const ret = qs.filter(l => l.qty < 0).reduce((a, l) => a - l.qty, 0);
+  const val = qs.reduce((a, l) => a + V(l.variantId).p.price * l.qty, 0);
+  return `<div class="flex flex-wrap gap-x-5 gap-y-1 text-sm">
+      <span>Lines <b>${S.lines.length}</b></span><span>Sent <b>${out}</b></span><span>Returned <b>${ret}</b></span>
+      ${canPrice() ? `<span>Net value <b>${money(val)}</b></span>` : ''}</div>
+    ${S.tried && r.errors.length ? `<div role="alert" class="alert alert-error alert-soft text-sm mt-2"><ul class="list-disc ml-4">${r.errors.map(e=>`<li>${h(e)}</li>`).join('')}</ul></div>` : ''}
+    ${r.warnings.length ? `<div role="alert" class="alert alert-warning alert-soft text-sm mt-2"><div><b>Allowed, but check:</b><ul class="list-disc ml-4">${r.warnings.map(e=>`<li>${h(e)}</li>`).join('')}</ul></div></div>` : ''}`;
+}
+function jobSelect(){
+  const j = S.jobId && J(S.jobId);
+  return `<select class="select w-full" data-act="job"><option value="">Select a job…</option>
+    ${JOBS.map(x => `<option value="${x.id}" ${S.jobId === x.id ? 'selected' : ''}>${h(x.name)}</option>`).join('')}</select>
+    <p class="text-xs opacity-60 mt-1">${j ? 'Customer: ' + h(j.customer) : 'Job not listed? <a class="link">+ New job</a> (stub)'}</p>`;
+}
+function navItems(active){
+  const items = ['Inventory','Jobs','Material Orders'].concat(canPrice() ? ['Supplier Receipts','Analytics'] : []);
+  return items.map(i => `<li><a class="${i === active ? 'menu-active' : ''}">${i}</a></li>`).join('');
+}
+
+// ---------- Variant A: sidebar shell + line-table formset with type-ahead ----------
+function resultsA(l){
+  if (!l.query) return '';
+  const rs = search(l.query);
+  if (!rs.length) return `<div class="bg-base-100 shadow-lg rounded-box p-3 text-sm opacity-70">No matches</div>`;
+  return `<ul class="menu bg-base-100 shadow-xl rounded-box w-full">${rs.map(v => `
+    <li><a data-act="pick" data-line="${l.id}" data-v="${v.id}" class="flex items-center gap-2">
+      ${swatch(v)}<span class="flex-1">${h(v.p.name)} <span class="opacity-70">${v.color ? '— ' + h(v.color) : ''}</span> ${v.archived ? archivedBadge : ''}</span>
+      <span class="text-xs opacity-60 tabular-nums">${v.qty} on hand</span></a></li>`).join('')}</ul>`;
+}
+function rowA(l, r){
+  const v = l.variantId && V(l.variantId);
+  const cell = v
+    ? `<div class="flex items-center gap-2">${swatch(v)}<div class="min-w-0"><div class="font-medium">${h(v.p.name)}</div>
+         <div class="text-xs opacity-70">${h(colorText(v))} ${v.archived ? archivedBadge : ''} ${activeCount(v.p) > 1 ? `<span class="badge badge-xs badge-ghost">${activeCount(v.p)} colors</span>` : ''}</div></div>
+         <button class="btn btn-ghost btn-xs ml-auto" data-act="unpick" data-line="${l.id}">change</button></div>`
+    : `<div class="relative"><input class="input input-sm w-full" placeholder="Type to search product or color… e.g. “timb char”"
+         data-act="search" data-line="${l.id}" value="${h(l.query)}" autocomplete="off">
+         <div id="res-${l.id}" class="absolute z-20 w-full mt-1">${resultsA(l)}</div></div>`;
+  return `<tr>
+    <td class="min-w-80">${cell}<div id="msg-${l.id}">${msgHTML(l, r)}</div></td>
+    <td class="tabular-nums">${v ? v.qty : '<span class="opacity-40">—</span>'}</td>
+    <td><input type="number" step="1" class="input input-sm w-24" data-act="qty" data-line="${l.id}" value="${l.qty ?? ''}"></td>
+    <td id="after-${l.id}">${afterHTML(l)}</td>
+    ${canPrice() ? `<td id="ext-${l.id}">${extHTML(l)}</td>` : ''}
+    <td><button class="btn btn-ghost btn-xs" data-act="rm" data-line="${l.id}" title="Remove line">✕</button></td></tr>`;
+}
+function renderA(){
+  const r = validate();
+  return `<div class="drawer lg:drawer-open">
+  <input id="dA" type="checkbox" class="drawer-toggle">
+  <div class="drawer-content p-4 lg:p-8 pb-24">
+    <label for="dA" class="btn btn-ghost btn-sm lg:hidden mb-2">☰ Menu</label>
+    <div class="breadcrumbs text-sm"><ul><li>Material Orders</li><li>New</li></ul></div>
+    <h1 class="text-2xl font-bold mb-4">New material order</h1>
+    ${flashHTML()}
+    <div class="card bg-base-200 shadow"><div class="card-body gap-5">
+      <fieldset class="fieldset max-w-lg"><legend class="fieldset-legend">Job</legend>${jobSelect()}</fieldset>
+      <div>
+        <table class="table">
+          <thead><tr><th>Product / color</th><th>On hand</th><th>Qty</th><th>After</th>${canPrice() ? '<th>Ext.</th>' : ''}<th></th></tr></thead>
+          <tbody>${S.lines.map(l => rowA(l, r)).join('') || `<tr><td colspan="6" class="text-center opacity-60 py-6">No lines yet. Click “Add line”.</td></tr>`}</tbody>
+        </table>
+        <div class="flex flex-wrap items-center gap-4 mt-3">
+          <button class="btn btn-sm btn-outline" data-act="addline">+ Add line</button>
+          <label class="label text-xs cursor-pointer"><input type="checkbox" class="checkbox checkbox-xs" data-act="arch" ${S.includeArchived ? 'checked' : ''}> include archived in search (for returns)</label>
+          <span class="text-xs opacity-60">Positive qty = sent to job · Negative qty = returned to shop</span>
+        </div>
+      </div>
+      <div id="summary">${summaryHTML(r)}</div>
+      <div class="card-actions justify-end"><button class="btn">Cancel</button><button class="btn btn-primary" data-act="submit">Save order &amp; update inventory</button></div>
+    </div></div>
+  </div>
+  <div class="drawer-side z-30"><label for="dA" class="drawer-overlay"></label>
+    <aside class="w-60 min-h-full bg-base-200 flex flex-col border-r border-base-content/10">
+      <div class="p-5 text-xl font-bold">RoofStock</div>
+      <ul class="menu w-full">${navItems('Material Orders')}</ul>
+      <div class="mt-auto p-4 text-sm border-t border-base-content/10"><div class="opacity-60">Signed in as</div><div>${userName()}</div><a class="link text-xs">Log out</a></div>
+    </aside></div></div>`;
+}
+
+// ---------- Variant B: top navbar + catalog browser with a cart ----------
+function catalogB(){
+  const q = S.bQuery.trim();
+  const groups = PRODUCTS.map(p => ({p, vs: p.variants.filter(v => (S.includeArchived || !v.archived) && (!q || matches(v, q)))})).filter(g => g.vs.length);
+  if (!groups.length) return '<p class="opacity-60">No matches.</p>';
+  const ret = S.mode === 'return';
+  return groups.map(({p, vs}) => `<div class="card bg-base-200"><div class="card-body p-4 gap-3">
+    <div class="flex items-start justify-between gap-2">
+      <div><h3 class="font-semibold leading-tight">${h(p.name)}</h3><div class="text-xs opacity-60">per ${p.unit}${canPrice() ? ' · ' + money(p.price) : ''}</div></div>
+      ${activeCount(p) > 1 ? `<span class="badge badge-info badge-sm whitespace-nowrap">${activeCount(p)} colors</span>` : `<span class="badge badge-ghost badge-sm">single</span>`}</div>
+    <div class="flex flex-col divide-y divide-base-content/10">${vs.map(v => {
+      const inCart = S.lines.find(l => l.variantId === v.id);
+      return `<div class="flex items-center gap-2 text-sm py-1.5">${swatch(v)}
+        <span class="flex-1">${h(colorText(v))} ${v.archived ? archivedBadge : ''} ${inCart ? `<span class="badge badge-xs badge-primary">in order: ${inCart.qty}</span>` : ''}</span>
+        <span class="tabular-nums text-xs ${v.qty < 10 ? 'text-warning' : 'opacity-70'}">${v.qty} on hand</span>
+        <button class="btn btn-xs ${ret ? 'btn-secondary' : 'btn-primary'}" data-act="badd" data-v="${v.id}">${ret ? '↩ Return' : '+ Send'}</button></div>`;
+    }).join('')}</div></div></div>`).join('');
+}
+function renderB(){
+  const r = validate();
+  return `<div class="navbar bg-base-200 border-b border-base-content/10 px-4">
+    <div class="flex-1 gap-6 flex items-center"><span class="text-xl font-bold">RoofStock</span>
+      <ul class="menu menu-horizontal px-1 hidden md:flex">${navItems('Material Orders')}</ul></div>
+    <div class="flex-none text-sm flex items-center gap-2"><div class="avatar avatar-placeholder"><div class="bg-neutral text-neutral-content w-8 rounded-full"><span>${S.role[0].toUpperCase()}</span></div></div>${userName()}</div>
+  </div>
+  <main class="max-w-7xl mx-auto p-4 lg:p-6 pb-24">
+    <h1 class="text-2xl font-bold mb-4">New material order</h1>
+    ${flashHTML()}
+    <div class="grid lg:grid-cols-[1fr_400px] gap-6 items-start">
+      <section>
+        <div class="flex flex-wrap gap-3 items-center mb-4">
+          <label class="input flex-1 min-w-60"><span class="opacity-50">🔍</span><input type="search" placeholder="Filter products or colors…" data-act="bsearch" value="${h(S.bQuery)}"></label>
+          <div class="join">
+            <button class="btn btn-sm join-item ${S.mode === 'send' ? 'btn-primary' : ''}" data-act="mode" data-mode="send">Sending to job</button>
+            <button class="btn btn-sm join-item ${S.mode === 'return' ? 'btn-secondary' : ''}" data-act="mode" data-mode="return">Returning to shop</button>
+          </div>
+          <label class="label text-xs cursor-pointer"><input type="checkbox" class="checkbox checkbox-xs" data-act="arch" ${S.includeArchived ? 'checked' : ''}> show archived</label>
+        </div>
+        <div id="bcat" class="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">${catalogB()}</div>
+      </section>
+      <aside class="card bg-base-200 shadow lg:sticky lg:top-4"><div class="card-body gap-4">
+        <h2 class="card-title">Order</h2>
+        <fieldset class="fieldset"><legend class="fieldset-legend">Job</legend>${jobSelect()}</fieldset>
+        <div class="flex flex-col gap-2">${S.lines.map((l, i) => { const v = V(l.variantId); return `
+          <div class="rounded-box bg-base-100 p-3">
+            <div class="flex items-center gap-2">${swatch(v)}<div class="flex-1 min-w-0 text-sm"><div class="font-medium truncate">${h(v.p.name)}</div><div class="text-xs opacity-70">${h(colorText(v))}</div></div>
+              <input type="number" step="1" class="input input-sm w-20" data-act="qty" data-line="${l.id}" value="${l.qty ?? ''}">
+              <button class="btn btn-ghost btn-xs" data-act="rm" data-line="${l.id}">✕</button></div>
+            <div class="flex justify-between text-xs opacity-70 mt-1"><span>${v.qty} on hand → <span id="after-${l.id}">${afterHTML(l)}</span></span>${canPrice() ? `<span id="ext-${l.id}">${extHTML(l)}</span>` : ''}</div>
+            <div id="msg-${l.id}">${msgHTML(l, r)}</div></div>`; }).join('') || '<p class="text-sm opacity-60">Click “+ Send” or “↩ Return” on a product to add it. Clicking again adds 1 more.</p>'}</div>
+        <div id="summary">${summaryHTML(r)}</div>
+        <button class="btn btn-primary w-full" data-act="submit">Save order &amp; update inventory</button>
+      </div></aside>
+    </div>
+  </main>`;
+}
+
+// ---------- Variant C: mobile-first, three-step flow ----------
+function jobsC(){
+  const q = S.cJobQ.toLowerCase();
+  return JOBS.filter(j => !q || (j.name + ' ' + j.customer).toLowerCase().includes(q)).map(j => `
+    <button class="w-full text-left rounded-box p-3 border ${S.jobId === j.id ? 'border-primary bg-primary/10' : 'border-base-content/10 bg-base-200'}" data-act="cjob" data-job="${j.id}">
+      <div class="font-medium">${h(j.name)}</div><div class="text-xs opacity-70">${h(j.customer)}</div></button>`).join('');
+}
+function resultsC(){
+  const q = S.cQuery.trim();
+  return PRODUCTS.map(p => ({p, vs: p.variants.filter(v => (S.includeArchived || !v.archived) && (!q || matches(v, q)))})).filter(g => g.vs.length).map(({p, vs}) => {
+    const multi = p.variants.length > 1, open = S.cExpanded === p.id;
+    const tap = multi ? `data-act="cexpand" data-p="${p.id}"` : `data-act="cadd" data-v="${vs[0].id}"`;
+    return `<div class="rounded-box bg-base-200">
+      <button class="w-full text-left p-3 flex items-center gap-2" ${tap}>
+        <div class="flex-1"><div class="font-medium text-sm">${h(p.name)}</div>
+          <div class="text-xs opacity-70">${multi ? `<span class="inline-flex gap-1 align-middle mr-1">${vs.map(v => swatch(v)).join('')}</span>${vs.length} colors, tap to choose` : `${vs[0].qty} on hand`}</div></div>
+        <span class="text-lg opacity-60">${multi ? (open ? '▾' : '▸') : '＋'}</span></button>
+      ${multi && open ? `<div class="grid grid-cols-2 gap-2 px-3 pb-3">${vs.map(v => `
+        <button class="btn btn-sm h-auto py-2 justify-start ${v.archived ? 'btn-warning btn-outline' : ''}" data-act="cadd" data-v="${v.id}">${swatch(v)}<span class="text-left leading-tight"><span class="block">${h(v.color)}</span><span class="block text-xs opacity-70">${v.qty} on hand</span></span></button>`).join('')}</div>` : ''}
+    </div>`;
+  }).join('') || '<p class="text-sm opacity-60">No matches.</p>';
+}
+function lineC(l, r){
+  const v = V(l.variantId), ret = l.qty < 0, abs = Math.abs(l.qty || 0);
+  return `<div class="rounded-box border border-base-content/10 p-3">
+    <div class="flex items-center gap-2">${swatch(v, true)}<div class="flex-1 min-w-0"><div class="text-sm font-medium truncate">${h(v.p.name)}</div><div class="text-xs opacity-70">${h(colorText(v))}</div></div>
+      <button class="btn btn-ghost btn-xs" data-act="rm" data-line="${l.id}">🗑</button></div>
+    <div class="flex items-center justify-between mt-2">
+      <div class="join"><button class="btn btn-xs join-item ${!ret ? 'btn-primary' : ''}" data-act="csign" data-line="${l.id}" data-s="1">Send</button>
+        <button class="btn btn-xs join-item ${ret ? 'btn-secondary' : ''}" data-act="csign" data-line="${l.id}" data-s="-1">Return</button></div>
+      <div class="join"><button class="btn btn-sm join-item" data-act="cinc" data-line="${l.id}" data-d="-1">−</button>
+        <span class="join-item btn btn-sm btn-ghost pointer-events-none tabular-nums w-12">${abs}</span>
+        <button class="btn btn-sm join-item" data-act="cinc" data-line="${l.id}" data-d="1">＋</button></div></div>
+    <div class="text-xs opacity-70 mt-1">${v.qty} on hand → ${afterHTML(l)}${canPrice() ? ' · ' + extHTML(l) : ''}</div>
+    ${msgHTML(l, r)}</div>`;
+}
+function renderC(){
+  const r = validate(), st = S.cStep, j = S.jobId && J(S.jobId);
+  let body = '';
+  if (st === 1) body = `<h2 class="font-bold text-lg">Which job?</h2>
+    <input class="input w-full" placeholder="Search jobs or customers" data-act="cjobq" value="${h(S.cJobQ)}">
+    <div id="cjobs" class="flex flex-col gap-2">${jobsC()}</div>
+    <button class="btn btn-ghost btn-sm">+ New job (stub)</button>`;
+  if (st === 2) body = `<div class="text-xs opacity-70">Job: <b>${h(j.name)}</b></div>
+    <input type="search" class="input w-full" placeholder="Search product or color" data-act="csearch" value="${h(S.cQuery)}">
+    <label class="label text-xs"><input type="checkbox" class="checkbox checkbox-xs" data-act="arch" ${S.includeArchived ? 'checked' : ''}> show archived (returns)</label>
+    ${S.lines.length ? `<div class="divider my-0 text-xs">In this order (${S.lines.length})</div><div class="flex flex-col gap-2">${S.lines.map(l => lineC(l, r)).join('')}</div><div class="divider my-0 text-xs">Add more</div>` : ''}
+    <div id="cres" class="flex flex-col gap-2">${resultsC()}</div>`;
+  if (st === 3) body = `<h2 class="font-bold text-lg">Review</h2>
+    <div class="rounded-box bg-base-200 p-3 text-sm"><div class="font-medium">${h(j.name)}</div><div class="opacity-70">${h(j.customer)}</div></div>
+    <ul class="flex flex-col divide-y divide-base-content/10 text-sm">${S.lines.map(l => { const v = V(l.variantId); return `
+      <li class="py-2 flex items-center gap-2">${swatch(v)}<span class="flex-1">${h(label(v))}</span>
+      <span class="badge ${l.qty < 0 ? 'badge-secondary' : 'badge-primary'}">${l.qty < 0 ? 'Return ' + (-l.qty) : 'Send ' + l.qty}</span></li>`; }).join('')}</ul>
+    <div id="summary">${summaryHTML(r)}</div>`;
+  const next = st === 1 ? `<button class="btn btn-primary flex-1" data-act="cstep" data-step="2" ${S.jobId ? '' : 'disabled'}>Next: add materials</button>`
+    : st === 2 ? `<button class="btn btn-primary flex-1" data-act="cstep" data-step="3" ${S.lines.length ? '' : 'disabled'}>Review (${S.lines.length})</button>`
+    : `<button class="btn btn-primary flex-1" data-act="submit">Save &amp; update inventory</button>`;
+  return `<div class="min-h-screen bg-base-300 py-6 px-2 pb-24 flex flex-col lg:flex-row gap-6 justify-center items-start">
+    <div class="mx-auto lg:mx-0 w-[390px] max-w-full h-[800px] rounded-[2rem] border-4 border-base-content/20 bg-base-100 flex flex-col overflow-hidden shadow-2xl">
+      <header class="p-4 pb-2 border-b border-base-content/10">
+        <div class="flex justify-between items-center"><span class="font-bold">RoofStock</span><span class="text-xs opacity-70">${userName()}</span></div>
+        <ul class="steps steps-horizontal w-full text-xs mt-2">
+          <li class="step ${st >= 1 ? 'step-primary' : ''}">Job</li><li class="step ${st >= 2 ? 'step-primary' : ''}">Materials</li><li class="step ${st >= 3 ? 'step-primary' : ''}">Review</li></ul>
+      </header>
+      <div class="flex-1 overflow-y-auto p-4 flex flex-col gap-3">${flashHTML()}${body}</div>
+      <footer class="p-3 border-t border-base-content/10 flex gap-2">
+        ${st > 1 ? `<button class="btn" data-act="cstep" data-step="${st - 1}">Back</button>` : ''}${next}</footer>
+      <div class="dock dock-sm static border-t border-base-content/10">
+        <button>📦<span class="dock-label">Inventory</span></button><button>🏗<span class="dock-label">Jobs</span></button>
+        <button class="dock-active">🚚<span class="dock-label">Orders</span></button>${canPrice() ? '<button>📊<span class="dock-label">Analytics</span></button>' : ''}</div>
+    </div>
+    <div class="max-w-xs text-sm opacity-80 hidden lg:block mt-10">
+      <p class="font-semibold mb-2">Mobile-first</p>
+      <p>The same step-by-step flow would also be used on desktop, inside a narrow centered column. It's built for a warehouse worker holding a phone at the truck.</p></div>
+  </div>`;
+}
+
+// ---------- Render + state panel ----------
+function renderState(r){
+  document.getElementById('variant-label').textContent = `${S.variant}: ${VARIANTS[S.variant]}`;
+  document.querySelector('[data-act="role"]').value = S.role;
+  const p = document.getElementById('state-panel');
+  p.style.display = S.showState ? 'block' : 'none';
+  if (!S.showState) return;
+  const j = S.jobId && J(S.jobId);
+  const state = {
+    role: S.role, priceVisible: canPrice(),
+    draft: { job: j ? j.name : null, lines: S.lines.map((l, i) => { const v = l.variantId && V(l.variantId);
+      return { line: i + 1, variant: v ? label(v) : null, archived: v ? !!v.archived : undefined, qty: l.qty,
+               kind: l.qty < 0 ? 'return' : 'send', onHand: v ? v.qty : null, after: v && Number.isInteger(l.qty) ? v.qty - l.qty : null }; }) },
+    validation: { errors: r.errors, warnings: r.warnings },
+    wouldCall: j ? `create_material_order(job_id=${j.id}, lines=[${S.lines.filter(l=>l.variantId).map(l => `(${l.variantId}, ${l.qty})`).join(', ')}])` : null,
+    savedOrders: S.saved,
+  };
+  p.innerHTML = `<b>STATE (in memory)</b> <button data-act="state" style="float:right">close</button><pre>${h(JSON.stringify(state, null, 2))}</pre>`;
+}
+function render(){
+  document.getElementById('app').innerHTML = ({A: renderA, B: renderB, C: renderC})[S.variant]();
+  renderState(validate());
+}
+function patch(){ // live update without re-rendering inputs (so typing keeps focus)
+  const r = validate();
+  S.lines.forEach(l => {
+    const set = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
+    set('after-' + l.id, afterHTML(l)); set('ext-' + l.id, extHTML(l)); set('msg-' + l.id, msgHTML(l, r));
+  });
+  const s = document.getElementById('summary'); if (s) s.innerHTML = summaryHTML(r);
+  renderState(r);
+}
+function go(d){ const i = (KEYS.indexOf(S.variant) + d + KEYS.length) % KEYS.length;
+  S.variant = KEYS[i]; localStorage.setItem('rs-proto-variant', S.variant); S.flash = null; render(); }
+
+// ---------- Events ----------
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-act]'); if (!t || t.tagName === 'SELECT' || t.tagName === 'INPUT') return;
+  const a = t.dataset.act, l = t.dataset.line && lineById(t.dataset.line);
+  switch (a) {
+    case 'prev': return go(-1);
+    case 'next': return go(1);
+    case 'state': S.showState = !S.showState; return renderState(validate());
+    case 'reset': loadData(); S.lines = []; S.jobId = null; S.saved = []; S.flash = null; S.tried = false; S.cStep = 1; return render();
+    case 'flashx': S.flash = null; return render();
+    case 'submit': return submit();
+    case 'addline': { const id = seq++; S.lines.push({id, variantId:null, qty:null, query:''}); render();
+      const el = document.querySelector(`[data-act="search"][data-line="${id}"]`); if (el) el.focus(); return; }
+    case 'pick': l.variantId = +t.dataset.v; l.query = ''; if (l.qty == null) l.qty = V(l.variantId).archived ? -1 : 1; return render();
+    case 'unpick': l.variantId = null; return render();
+    case 'rm': S.lines = S.lines.filter(x => x !== l); return render();
+    case 'mode': S.mode = t.dataset.mode; return render();
+    case 'badd': return addOrBump(+t.dataset.v, S.mode === 'return' ? -1 : 1);
+    case 'cjob': S.jobId = +t.dataset.job; return render();
+    case 'cstep': S.cStep = +t.dataset.step; S.tried = S.cStep === 3; return render();
+    case 'cexpand': S.cExpanded = S.cExpanded === +t.dataset.p ? null : +t.dataset.p; return render();
+    case 'cadd': { const v = V(+t.dataset.v), ex = S.lines.find(x => x.variantId === v.id);
+      if (ex) { ex.qty += ex.qty < 0 ? -1 : 1; return render(); } return addOrBump(v.id, v.archived ? -1 : 1); }
+    case 'csign': l.qty = Math.abs(l.qty || 1) * +t.dataset.s; return render();
+    case 'cinc': { const sign = l.qty < 0 ? -1 : 1; l.qty = sign * Math.max(1, Math.abs(l.qty) + +t.dataset.d); return render(); }
+  }
+});
+document.addEventListener('change', e => {
+  const t = e.target, a = t.dataset.act; if (!a) return;
+  if (a === 'job') { S.jobId = t.value ? +t.value : null; render(); }
+  if (a === 'arch') { S.includeArchived = t.checked; render(); }
+  if (a === 'role') { S.role = t.value; localStorage.setItem('rs-proto-role', S.role); render(); }
+  if (a === 'qty' && S.variant === 'B') render(); // refresh "in order" badges once editing is done
+});
+document.addEventListener('input', e => {
+  const t = e.target, a = t.dataset.act; if (!a) return;
+  if (a === 'qty') { const l = lineById(t.dataset.line); l.qty = t.value === '' ? null : Number(t.value); patch(); }
+  if (a === 'search') { const l = lineById(t.dataset.line); l.query = t.value; document.getElementById('res-' + l.id).innerHTML = resultsA(l); }
+  if (a === 'bsearch') { S.bQuery = t.value; document.getElementById('bcat').innerHTML = catalogB(); }
+  if (a === 'csearch') { S.cQuery = t.value; document.getElementById('cres').innerHTML = resultsC(); }
+  if (a === 'cjobq') { S.cJobQ = t.value; document.getElementById('cjobs').innerHTML = jobsC(); }
+});
+document.addEventListener('keydown', e => {
+  if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+  if (e.key === 'ArrowLeft') go(-1);
+  if (e.key === 'ArrowRight') go(1);
+});
+render();
+</script>
+</body>
+</html>
