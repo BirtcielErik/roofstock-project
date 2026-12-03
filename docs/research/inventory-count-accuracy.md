@@ -2,6 +2,8 @@
 
 **Question:** How do modern commercial inventory management systems keep inventory counts accurate?
 
+> **Note (2026-12-02):** Disregard the recommendation of a separate `StockMovement` ledger model. As the PRD (`prd/roofstock.md`) decided, RoofStock has no separate ledger: material order lines and supplier receipt lines are the stock history. The project's intended scale doesn't need a separate ledger. The rest of this research still applies as background.
+
 **Researched:** 2026-11-30. Sources are vendor documentation, first-party API references, source code, and standards bodies. Each claim links to its source. Claims I could not confirm from a primary source are marked **[unverified]** and also listed at the end.
 
 ## Summary

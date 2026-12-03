@@ -28,6 +28,43 @@ Each entry has this shape:
     - **Deviations:** recommendations overridden, follow-up questions asked
     - **Sideways:** failures, wrong turns, and how they were caught
 
+## 2026-12-02 — Broke the PRD into a 9-phase plan and wrote the initial CLAUDE.md
+
+### Prompts
+1. `/prd-to-plan @prd/roofstock.md`
+2. Merge 10 and 11, merge 12 and 13, fold 8 into 3
+3. *(Correction, after rejecting the first write of the plan file)* Can we build the seed command earlier in the implemenation so that the website has realistic data from an earlier stage?
+4. yes, write the plan
+5. Create the initial CLAUDE.md for this project. Keep it to about 20-30 lines. Include only: (1) a one-line project description, (2) the approved technology stack and package manager, (3) durable, project-wide architecture decisions already established in the PRD, (4) short pointers to the PRD, plan, and prototypes instead of repeating their details. Do not add commands yet because the project tooling has not been installed or verified. Do not predict project structure, paths, template conventions, URL conventions, or testing commands that do not exist yet. Do not copy business requirements, user stories, implementation phases, rejected alternatives, or detailed feature rules into CLAUDE.md. Do not invent new architectural conventions.
+6. Append a session log to PROMPTS.md at the repo root, under today's date, newest entry at the top. Record every prompt I gave you this session, in order, including any corrections. End the entry with a short summary: the outcome, any places where I deviated from a recommended answer or asked follow-up questions, and anything that went sideways.
+7. *(Correction, after rejecting the first draft of this log entry)* I agree with the PRD's decision to not have a separate stock movement ledger. The intended scale of this project does not require the separate ledger. Make a note to disregard the research's recommendation.
+
+### Summary
+- **Outcome:**
+  - `plans/roofstock.md` has 9 vertical-slice phases:
+    1. skeleton, login and navbar
+    2. products, read-only inventory list and the start of `seed`
+    3. supplier receipts with type-ahead line entry
+    4. product management
+    5. inventory search, sort and filter
+    6. jobs
+    7. material orders
+    8. Analytics dashboard
+    9. REST API
+
+    The header records the durable decisions: namespaced URL paths, models and owning apps, the two stock services, the manager-only check and price hiding, and the seed growing phase by phase.
+  - `CLAUDE.md` (about 25 lines) holds the stack, the PRD-level architecture decisions, and pointers to the PRD, plan and prototypes. It has no commands or predicted conventions.
+  - A dated note at the top of `docs/research/inventory-count-accuracy.md` says to disregard its separate `StockMovement` ledger recommendation.
+  - Nothing was committed.
+- **Deviations:**
+  - Of the 13 phases I first proposed, the user merged the two Analytics phases and the two API phases, and folded the type-ahead/HTMX line-entry phase into the receipts phase.
+  - The user then moved the seed command earlier. Instead of a separate phase late in the plan, it starts in Phase 2 and grows with receipts (3), jobs (6) and orders (7). The tradeoff: between Phases 2 and 3, seeded stock counts are set directly, with no receipts behind them.
+  - **Ledger conflict resolved:** the user confirmed the PRD's decision to have no separate stock ledger, because the project's scale doesn't need one. This settles the conflict with the 2026-11-30 research entry, which recommended a `StockMovement` model.
+- **Sideways:**
+  - The first plan write was rejected because the seed was still in the late position. I proposed the incremental-seed layout and wrote the plan only after the user confirmed it.
+  - The URL paths in the plan header (for example `/inventory/receipts/`, `/jobs/`, `/api/v1/...`) are my own proposal. The PRD doesn't fix them, so they should be treated as decided by the plan, not by the PRD.
+  - The first draft of this log entry was rejected. It still listed the ledger conflict as unconfirmed, and the user resolved that conflict before the entry was written.
+
 ## 2026-11-30 — Grilled the RoofStock plan, prototyped two screens, wrote the PRD
 
 ### Prompts
