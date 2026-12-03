@@ -22,6 +22,7 @@ Internal, login-only Django app that tracks roofing material inventory per produ
 
 - Build CSS: `uv run python manage.py tailwind build` (or `watch`); DaisyUI is vendored at `tailwind/daisyui.mjs`.
 - Run: `uv run python manage.py migrate` then `uv run python manage.py runserver`.
+- Demo data: `uv run python manage.py seed` (`--reset` to rebuild; superusers kept). Demo data lives in `core/seed.py`.
 - Lint/format: `uv run ruff check .` and `uv run ruff format --check .`
 - Tests: `uv run pytest`
 

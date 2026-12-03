@@ -1,12 +1,78 @@
 {% extends "core/base.html" %}
+{% load money %}
 
 {% block title %}Inventory{% endblock %}
 
 {% block content %}
-<h1 class="text-2xl font-bold mb-4">Inventory</h1>
+<div class="mb-4 flex flex-wrap items-center justify-between gap-4">
+  <h1 class="text-2xl font-bold">Inventory</h1>
+  {% if user.is_manager and variants %}
+  <div class="stats border border-base-300 bg-base-200">
+    <div class="stat py-3">
+      <div class="stat-title">Total inventory value</div>
+      <div class="stat-value text-2xl tabular-nums" data-testid="total-value">{{ total_value|usd }}</div>
+      <div class="stat-desc">Supplier cost × on hand, active items</div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+
+{% if variants %}
+<div class="overflow-x-auto rounded-box border border-base-300">
+  <table class="table table-sm">
+    <thead>
+      <tr>
+        <th>Product</th>
+        <th>Color</th>
+        <th>Unit</th>
+        <th class="text-right">On hand</th>
+        <th class="text-right">Low at</th>
+        {% if user.is_manager %}
+        <th class="text-right">Price / unit</th>
+        <th class="text-right">Extended cost</th>
+        {% endif %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for v in variants %}
+      {% ifchanged v.product_id %}
+      <tr class="bg-base-200" data-testid="product-group">
+        <th colspan="{% if user.is_manager %}7{% else %}5{% endif %}" class="font-semibold">{{ v.product.name }}</th>
+      </tr>
+      {% endifchanged %}
+      <tr data-testid="variant-row">
+        <td></td>
+        <td>
+          <span class="flex items-center gap-2">
+            {% include "inventory/_swatch.html" with variant=v %}
+            {% if v.color %}{{ v.color }}{% else %}<span class="opacity-60">Single color</span>{% endif %}
+          </span>
+        </td>
+        <td>{{ v.product.get_unit_display }}</td>
+        <td class="text-right tabular-nums">{{ v.quantity }}</td>
+        <td class="text-right tabular-nums opacity-70">{{ v.product.low_stock_threshold }}</td>
+        {% if user.is_manager %}
+        <td class="text-right tabular-nums">{{ v.product.price|usd }}</td>
+        <td class="text-right tabular-nums">{{ v.extended_cost|usd }}</td>
+        {% endif %}
+      </tr>
+      {% endfor %}
+    </tbody>
+    {% if user.is_manager %}
+    <tfoot>
+      <tr class="border-t-2 border-base-300 text-base-content">
+        <th colspan="6" class="text-right">Total inventory value</th>
+        <th class="text-right tabular-nums">{{ total_value|usd }}</th>
+      </tr>
+    </tfoot>
+    {% endif %}
+  </table>
+</div>
+{% else %}
 <div class="card bg-base-200">
   <div class="card-body">
-    <p>The inventory list arrives in the next phase.</p>
+    <p>No products yet.</p>
   </div>
 </div>
+{% endif %}
 {% endblock %}

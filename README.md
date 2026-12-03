@@ -10,9 +10,13 @@ Requires [uv](https://docs.astral.sh/uv/). No Node is needed.
 uv sync                                      # install Python dependencies
 uv run python manage.py tailwind build       # build core/static/css/app.css (downloads the Tailwind CLI once)
 uv run python manage.py migrate
-uv run python manage.py createsuperuser      # then set Role = Manager in /admin/ if needed
+uv run python manage.py seed                 # demo data; prints the login for `manager` and `user`
 uv run python manage.py runserver
 ```
+
+`seed` refuses to touch a database that already has data. Use `seed --reset` to wipe it and
+start over; superusers are always kept. For your own login, `createsuperuser` and set
+Role = Manager in `/admin/`.
 
 ## Development
 
