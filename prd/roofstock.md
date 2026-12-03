@@ -10,7 +10,7 @@ An internal, login-only Django app that keeps a live count per product **color**
 
 - **Material orders** send material to one job (positive qty) or record returns (negative qty).
 - **Supplier receipts** (managers only) add incoming stock, separate from jobs.
-- Orders and receipts are permanent once saved; mistakes are fixed with correcting entries.
+- Saved orders and receipts can be edited to fix mistakes (orders by any employee, receipts by managers); stock moves by the difference and every edit is logged. Neither can be deleted.
 - Multi-color products are one product with color variants, each with its own count.
 - Price (supplier cost) is visible only to managers, in pages and API.
 - A manager Analytics dashboard covers usage, job cost, trends, and reordering.
@@ -49,14 +49,14 @@ An internal, login-only Django app that keeps a live count per product **color**
 19. As an employee, I want archived colors available (badged) for sending and returning, so that discontinued shingles can still be used for repairs.
 20. As an employee, I want duplicate colors rejected and negative-stock lines warned about but allowed, so that orders are unambiguous and trucks aren't held up.
 21. As an employee, I want saving to update inventory immediately and atomically, with a confirmation of stock changes, so that counts are always current.
-22. As an employee, I want orders to be permanent and corrected with new orders, so that job history stays honest.
+22. As an employee, I want to edit a saved order (its job and lines), with stock moving by the difference and each edit logged with who, when and what changed, so that I can fix mistakes in place and job history stays honest.
 23. As a manager, I want to see price per unit and line totals, with prices saved on each line, so that past job costs never change.
 
 ### Supplier receipts (managers)
 24. As a manager, I want a separate receipts page with date, supplier, reference #, type (Delivery / Stock count adjustment), and notes, so that shipments are recorded apart from job usage.
 25. As a manager, I want to enter lines the same way as orders, with help text that positive adds stock, so that there's one entry pattern to learn.
 26. As a manager, I want negative lines allowed on any receipt type with a warning, so that I can correct typos and count discrepancies.
-27. As a manager, I want receipts to update stock atomically and be permanent, so that receiving history can be trusted.
+27. As a manager, I want receipts to update stock atomically, and to edit a saved receipt (stock moves by the difference, each edit logged with who, when and what changed), so that I can fix mistakes in place and receiving history can still be trusted.
 
 ### Analytics (managers)
 28. As a manager, I want a dashboard filtered by date range and product, so that every figure reflects the same slice.
@@ -99,16 +99,18 @@ An internal, login-only Django app that keeps a live count per product **color**
 - **Job**: name (case-insensitive unique, trimmed), customer, status (Active / Closed), created at/by.
 - **MaterialOrder** → one Job; **MaterialOrderLine**: variant, non-zero qty (+ sent / − returned), unit price snapshot. One line per variant per order.
 - **SupplierReceipt**: date, supplier (text), reference #, notes, type (Delivery / Opening balance / Stock count adjustment), received by; **SupplierReceiptLine**: variant, non-zero qty (+ adds / − removes). One line per variant per receipt.
-- History foreign keys use protect-on-delete. Products and variants are archived, not deleted. No separate ledger model: order and receipt lines are the history.
+- **MaterialOrderEdit** / **SupplierReceiptEdit**: one per saved edit — the order or receipt, edited by, edited at, and a readable list of what changed (header fields; lines added, removed, or changed old → new).
+- History foreign keys use protect-on-delete. Products and variants are archived, not deleted. No separate ledger model: order and receipt lines are the history, so each color's stock equals its receipt lines minus its order lines, edits included.
 
 ### Stock services
-- Only two service functions change stock (create order, create receipt), used by both web and API.
+- Only the stock services change stock (create and update order; create and update receipt), used by both web and API.
 - Each runs in one transaction with database-level atomic increments, saves header and lines, and accepts an optional date (for seeding).
-- Validation: active job (orders), at least one line, non-zero whole quantities, no duplicate variants.
-- Non-blocking warnings: order leaving stock negative; negative receipt line.
-- Order lines copy the current product price.
+- Updates replace the full set of lines and move stock by the difference: a changed line by new − old, an added line by its quantity, a removed line by reversing its old quantity. Each update that changes something writes an edit-log entry; saving with no changes writes nothing.
+- Validation (create and update): active job (orders), at least one line, non-zero whole quantities, no duplicate variants.
+- Non-blocking warnings: order (or order edit) leaving stock negative; negative receipt line; receipt edit that removes stock.
+- Order lines copy the current product price when added; editing a line's quantity keeps its saved price, so past job costs don't shift.
 - New variants with a starting quantity get an "Opening balance" receipt via the receipt service.
-- No edit/delete of orders or receipts in UI or API; superuser admin deletion only as a dev escape hatch.
+- Orders and receipts can be edited but never deleted, in UI or API. Superuser admin deletion only as a dev escape hatch.
 
 ### Permissions
 - Everything requires login. Manager-only: product management, receipts, job close/reopen, Analytics, "Show archived".
@@ -121,7 +123,7 @@ An internal, login-only Django app that keeps a live count per product **color**
 - **Order form**: job type-ahead (active only); formset line table (Product/Color, On hand, Qty, Price per unit and Line total for managers, remove); HTMX "Add line"; variant type-ahead with swatch, archived badge, and on-hand. No projected-stock column. Inline return labels, warnings, and errors.
 - **Receipt form**: same line pattern; header fields as in the model; prices always shown.
 - **Product form**: inline variant table with HTMX "Add color"; starting quantity only for new variants; archive/unarchive per variant.
-- Jobs list/create/edit; order and receipt lists and detail pages; post-save confirmation showing before → after stock.
+- Jobs list/create/edit; order and receipt lists, detail pages (with edit history), and edit pages that reuse the create form pre-filled; post-save confirmation showing before → after stock.
 - Password change via Django's built-in view; no email reset.
 
 ### Analytics
@@ -131,7 +133,7 @@ An internal, login-only Django app that keeps a live count per product **color**
 - Queries live in testable functions; tables first, then Chart.js (single blue series, tooltips). Status badges use icon + label.
 
 ### API
-- Token + Session auth. Endpoints: token, current user, variants (read with search/filter/ordering/pagination), jobs (list/create/update, manager close/reopen), orders (list/detail/create with nested lines), receipts (manager list/detail/create).
+- Token + Session auth. Endpoints: token, current user, variants (read with search/filter/ordering/pagination), jobs (list/create/update, manager close/reopen), orders (list/detail/create/update with nested lines), receipts (manager list/detail/create/update). No delete for orders or receipts.
 - Writes go through the service functions and return warnings. Product management and analytics are not in the API. Docs via drf-spectacular.
 
 ### Seed
@@ -140,13 +142,13 @@ An internal, login-only Django app that keeps a live count per product **color**
 - Refuses to run on existing data without a reset flag; reset never deletes superusers. Separate from test factories.
 
 ### Testing
-- Services: stock math in both directions, warnings, duplicate rejection, rollback, price snapshot, closed-job rejection, opening-balance receipt.
+- Services: stock math in both directions, warnings, duplicate rejection, rollback, price snapshot, closed-job rejection, opening-balance receipt; edits move stock by the difference, keep line prices, and are logged.
 - Permissions (403 / redirect / 401), no prices in HTML or JSON for non-managers, model rules, seed behavior, analytics queries with known inputs.
 - Smoke tests for main pages. Factories for tests only; TDD for the service functions.
 
 ## Out of Scope
 
-- Editing or deleting orders and receipts; a separate ledger or manual-adjustment feature.
+- Deleting orders or receipts; a separate ledger or manual-adjustment feature.
 - Supplier model, purchase orders, per-shipment cost, automatic price updates, per-color pricing.
 - Job stages beyond Active/Closed; selling price, revenue, invoicing.
 - In-app user management, self-registration, email password reset.

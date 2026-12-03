@@ -28,6 +28,57 @@ Each entry has this shape:
     - **Deviations:** recommendations overridden, follow-up questions asked
     - **Sideways:** failures, wrong turns, and how they were caught
 
+## 2026-12-02 — Implemented Phase 3: supplier receipts with type-ahead line entry, plus receipt editing
+
+### Prompts
+1. `/implement @prd/roofstock.md @plans/roofstock.md Implement Phase 3`
+2. Go ahead with only 1 and 2
+3. Approved, go ahead and make it pass
+4. Yes, move on to the bad-input rejection test
+5. Approved, go ahead and make it pass
+6. Yes, implement the rest of Phase 3
+7. When searching for a product, the search results get cut off - they are contained inside the scroll window for that section - they should be on top of everything else
+8. When selecting a product, the on hand, price/unit, and line total columns remain blank
+9. When attempting to save with a non-valid product or quantity, the form resets with the correct error messages, but it also reloads all lines that have been previously deleted
+10. I would like to be able to edit previously entered supplier receipts instead of having to create a new one in order to fix mistakes
+    - *(Answer to "How should fixing a receipt work?")* Full edit in place
+11. I will want the ability to edit material orders as well - go ahead and update the PRD, plan, and CLAUDE.md to reflect this change.
+    - *(Answer to "Who should be able to edit a saved material order?")* Any employee
+    - *(Answer to "Should the REST API also allow editing orders and receipts?")* API edits too (Recommended)
+12. Manual checks pass
+
+### Summary
+- **Outcome:**
+  - **Models:** `SupplierReceipt` (date, supplier, reference #, type Delivery / Opening balance / Stock count adjustment, notes, received by) and `SupplierReceiptLine` (variant, non-zero quantity). The database enforces one line per color per receipt and no zero quantities. `ProductVariant.is_archived` covers a color archived itself or through its product.
+  - **TDD cycle 1, stock moves by line quantity and the receipt is saved with its lines:** `create_receipt` runs in one transaction and increments stock in SQL (`F()`), so concurrent saves can't overwrite each other.
+  - **TDD cycle 2, bad input is rejected and nothing is saved:** no lines, zero, non-whole or duplicate quantities raise `ValidationError` before anything is written, and a failure mid-save rolls everything back.
+  - **Other service behavior:** one warning per negative line, before → after stock for each line, an optional date (default today), and archived colors can be received.
+  - **Receipt pages, manager-only (403 for others):** a list (newest first, 25 per page, totals at the current price), a detail page, and a create form.
+    - The form has the header fields, help text on the sign of quantities, an HTMX "Add line", inline errors, and live line and grand totals in `core/static/js/line-entry.js`.
+    - After saving, the detail page shows each color's stock before → after, once.
+    - "Opening balance" isn't offered on the form; it's reserved for new colors in Phase 4.
+  - **Variant type-ahead (`/inventory/variants/search/`):** open to every logged-in employee, since orders will use it. Every word must match the product or color. It shows the swatch, on-hand stock and an Archived badge, sorts archived colors last, returns at most 10, and sends price to managers only.
+  - **Receipt editing (added at the user's request):** `update_receipt` replaces the receipt's lines and header and moves stock only by the difference, so each color's stock still equals the sum of its receipt lines. It locks the receipt while saving.
+    - Each edit is logged in a new `SupplierReceiptEdit` (who, when, a readable list of changes) and shown as Edit history on the detail page.
+    - Saving with no changes writes nothing. Edits that remove stock produce warnings, and an opening balance keeps its type. Receipts still can't be deleted.
+  - **Admin:** receipts, their lines and their edit history are read-only. A superuser can still delete a receipt as a dev escape hatch, which does **not** reverse stock.
+  - **Seed:** all stock now comes from receipts created through the service. Each color gets one Opening balance, then about 26 weeks of deliveries from 3 suppliers and 3 stock counts (some negative), all received by `manager`. The opening balance is worked out backward from each color's target, so the low-stock colors and the archived Hickory color end up where Phase 2 had them, and running stock never drops below 1 (tested).
+  - **Docs:** the PRD, plan and CLAUDE.md now say orders and receipts can be edited (through update services, with an edit log) but never deleted. Any employee can edit orders, and the Phase 9 API gets PUT/PATCH but no DELETE. Phase 7 will build order editing.
+  - **Checks:** 139 tests, Ruff lint and format clean, no missing migrations.
+- **Deviations:**
+  - **TDD scope:** I proposed three behaviors; the user approved only 1 and 2. The third, seeded stock equals the sum of receipt lines, became a normal test.
+  - **Receipt editing reverses a PRD decision:** the PRD made receipts permanent and fixed with correcting entries. I flagged that and recommended a "Correct this receipt" button that saves a linked correcting receipt. The user chose full edit in place instead, and I added the edit log so receipts remain a reliable history.
+  - **Order editing:** the user extended the same change to material orders. I recommended managers-only editing; the user chose any employee. The user took my recommendation to allow edits through the API. I chose the remaining defaults and listed them for the user: edited order lines keep their price snapshot, and editing needs an active job.
+  - **Additions not in the plan:** the `/inventory/receipts/new/line/` route for "Add line" (now in the plan), the `is_archived` helper, and receipt totals calculated at the current product price, since receipts don't snapshot price.
+- **Sideways:**
+  - **TDD cycle 2 failed in the wrong way at first:** the zero and duplicate cases failed with `IntegrityError` from the new database constraints rather than an assertion. I explained this when presenting the red test. The mid-save rollback case already passed thanks to cycle 1's transaction, and I flagged it as a regression guard.
+  - **Private formset method:** the first "Add line" view used Django's private `_construct_form`; I replaced it with a plain `LineForm` built with the right prefix.
+  - **Search results clipped (found in the browser):** the dropdown was positioned inside the table's horizontal-scroll box. It is now positioned against the browser window and placed under its input by JS.
+  - **Picked product didn't fill its row (found in the browser):** result buttons carry the same `data-on-hand` / `data-price` attributes as the row's cells and came first on the page, so the values were written into the clicked result, which was then removed with the list. Lookups are now limited to the row's own cells.
+  - **Removed rows came back after a validation error (found in the browser):** the error page redrew every numbered slot, gaps included. It now redraws only rows that had input, and a test covers it.
+  - **Missed doc line:** when receipts became editable I didn't update the Phase 9 "no PUT/PATCH" line in the plan. I caught it while updating the docs for order editing and fixed it with the user's API decision.
+  - **Lint:** import order and a few long lines, fixed by hand.
+
 ## 2026-12-02 — Implemented Phase 2: products, colors, read-only inventory list, and the seed command
 
 ### Prompts

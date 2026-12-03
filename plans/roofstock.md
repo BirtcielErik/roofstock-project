@@ -12,19 +12,19 @@ Durable decisions that apply across all phases:
   - `/` → redirects to the inventory list
   - `/accounts/login/`, `/accounts/logout/`, `/accounts/password_change/` (Django built-in auth views)
   - `/admin/` (Django admin; staff only)
-  - `inventory:` `/inventory/` (list), `/inventory/products/new/`, `/inventory/products/<pk>/edit/`, `/inventory/variants/search/` (type-ahead partial), `/inventory/receipts/`, `/inventory/receipts/new/`, `/inventory/receipts/<pk>/`
-  - `orders:` `/jobs/`, `/jobs/new/`, `/jobs/<pk>/edit/`, `/jobs/<pk>/close/`, `/jobs/<pk>/reopen/`, `/jobs/search/` (type-ahead partial), `/orders/`, `/orders/new/`, `/orders/<pk>/`
+  - `inventory:` `/inventory/` (list), `/inventory/products/new/`, `/inventory/products/<pk>/edit/`, `/inventory/variants/search/` (type-ahead partial), `/inventory/receipts/`, `/inventory/receipts/new/`, `/inventory/receipts/new/line/` (HTMX "Add line" partial), `/inventory/receipts/<pk>/`, `/inventory/receipts/<pk>/edit/`
+  - `orders:` `/jobs/`, `/jobs/new/`, `/jobs/<pk>/edit/`, `/jobs/<pk>/close/`, `/jobs/<pk>/reopen/`, `/jobs/search/` (type-ahead partial), `/orders/`, `/orders/new/`, `/orders/<pk>/`, `/orders/<pk>/edit/`
   - `analytics:` `/analytics/`
   - `api:` `/api/v1/auth/token/`, `/api/v1/me/`, `/api/v1/variants/`, `/api/v1/jobs/` (+ `close/`, `reopen/` actions), `/api/v1/orders/`, `/api/v1/receipts/`; docs at `/api/schema/` and `/api/docs/`
 - **Models** (owning app):
   - `accounts.User`: custom user (created before the first migration), `role` ∈ manager / warehouse / crew_leader; deactivated, never deleted.
   - `inventory.Product`: name, unit (bundle / roll / box / piece / each), price, low-stock threshold (default 10), active.
   - `inventory.ProductVariant`: FK Product; color (blank = single color); stored quantity (may be negative); active.
-  - `inventory.SupplierReceipt`: date, supplier (text), reference #, notes, type (Delivery / Opening balance / Stock count adjustment), received_by FK User. `inventory.SupplierReceiptLine`: FK receipt, FK variant, non-zero qty; unique (receipt, variant).
+  - `inventory.SupplierReceipt`: date, supplier (text), reference #, notes, type (Delivery / Opening balance / Stock count adjustment), received_by FK User. `inventory.SupplierReceiptLine`: FK receipt, FK variant, non-zero qty; unique (receipt, variant). `inventory.SupplierReceiptEdit`: FK receipt, edited_by FK User, edited_at, changes (readable list).
   - `orders.Job`: name (trimmed, case-insensitive unique), customer, status (Active / Closed), created_at, created_by FK User.
-  - `orders.MaterialOrder`: FK Job, created_at, created_by. `orders.MaterialOrderLine`: FK order, FK variant, non-zero qty (+ sent / − returned), unit price snapshot; unique (order, variant).
+  - `orders.MaterialOrder`: FK Job, created_at, created_by. `orders.MaterialOrderLine`: FK order, FK variant, non-zero qty (+ sent / − returned), unit price snapshot; unique (order, variant). `orders.MaterialOrderEdit`: FK order, edited_by FK User, edited_at, changes (readable list).
   - History FKs use `PROTECT`. No ledger model: order and receipt lines are the history.
-- **Stock changes**: only two service functions change stock (create receipt in `inventory`, create order in `orders`). The web, the API and the seed command all call them. Each runs in one transaction with database-level atomic increments, accepts an optional date, and returns non-blocking warnings.
+- **Stock changes**: only the stock services change stock (create and update receipt in `inventory`, create and update order in `orders`). The web, the API and the seed command all call them. Each runs in one transaction with database-level atomic increments, accepts an optional date, and returns non-blocking warnings. Updates replace the full line set, move stock by the difference, lock the record being edited, and log an edit entry; orders and receipts are never deleted.
 - **Auth/authorization**: login required everywhere. A role helper on `User` (is manager) drives a reusable manager-only guard for views and a DRF permission class. Anonymous users are redirected to login on the web and get 401 from the API. Non-managers get 403. Price fields are removed from templates and from serializers for non-managers.
 - **Seed**: `seed` lives in `core` and grows phase by phase. Each phase that adds a model or service also extends the seed, so the site always shows realistic data. It uses a fixed random seed and is separate from the test factories.
 - **Testing**: TDD for service functions; factories for tests only; permission, price-leak, and smoke tests for every page added; seed tests updated whenever the seed grows.
@@ -78,7 +78,7 @@ The `seed` command is introduced here. It creates `manager` (staff, manager role
 
 ### What to build
 
-The receipt service, built test-first: one transaction, atomic stock increments, header and lines saved together, an optional date, at least one line, non-zero whole quantities, no duplicate variants, and a warning for each negative line. A manager-only Supplier Receipts section with a list, a detail page, and a create form. The header has date, supplier, reference #, type (Delivery / Stock count adjustment) and notes. The line table supports HTMX "Add line" and a variant type-ahead that shows the swatch, on-hand stock, and an archived badge (archived variants are selectable). Help text says that positive quantities add stock. Inline errors and warnings appear on the form. After saving, a confirmation page shows each variant's stock before → after. Prices are always shown on receipts. Receipts cannot be edited or deleted.
+The receipt service, built test-first: one transaction, atomic stock increments, header and lines saved together, an optional date, at least one line, non-zero whole quantities, no duplicate variants, and a warning for each negative line. A manager-only Supplier Receipts section with a list, a detail page, and a create form. The header has date, supplier, reference #, type (Delivery / Stock count adjustment) and notes. The line table supports HTMX "Add line" and a variant type-ahead that shows the swatch, on-hand stock, and an archived badge (archived variants are selectable). Help text says that positive quantities add stock. Inline errors and warnings appear on the form. After saving, a confirmation page shows each variant's stock before → after. Prices are always shown on receipts. Receipts can be edited (header and lines) through an update service that moves stock by the difference and logs each edit (who, when, what changed) in an edit history shown on the detail page; receipts cannot be deleted.
 
 The seed stops setting stock directly. It now creates "Opening balance" receipts, plus about 6 months of backdated deliveries and a few stock-count adjustments, all through the receipt service.
 
@@ -88,7 +88,7 @@ The seed stops setting stock directly. It now creates "Opening balance" receipts
 - [ ] The receipt form saves through the service and shows a before → after confirmation.
 - [ ] "Add line" adds a row via HTMX; the variant type-ahead returns matches with swatch, on-hand, and an archived badge.
 - [ ] Non-managers get 403 on all receipt URLs; receipts are absent from their navbar.
-- [ ] No edit or delete is available for receipts.
+- [ ] Receipts can be edited: stock moves by the difference (changed, added and removed lines), each edit is logged and shown as edit history, and no delete is available.
 - [ ] After seeding, the receipt list shows ~6 months of history, and every variant's stock equals the sum of its receipt lines (tested).
 
 ---
@@ -155,17 +155,18 @@ The seed adds about 12 realistic jobs, some of them closed.
 
 ### What to build
 
-The order service, built test-first: one transaction, atomic decrements for sends and increments for returns, an active job required, at least one line, non-zero whole quantities, no duplicate variants, a warning when a line leaves stock negative, each line's unit price copied from the product, and an optional date. A Material Orders section, open to all employees, with a list, a detail page, and a create form. The form has a job type-ahead (active jobs only) and the same line-entry pattern as receipts: HTMX "Add line" and a variant type-ahead with on-hand stock and an archived badge. The table columns are Product/Color, On hand, Qty, and remove; managers also see Price per unit and Line total. There is no projected-stock column. Negative quantities are labeled "Return" inline. Help text explains that positive sends material out and negative returns it. Saving shows the before → after confirmation. Orders cannot be edited or deleted; mistakes are fixed with a new order.
+The order service, built test-first: one transaction, atomic decrements for sends and increments for returns, an active job required, at least one line, non-zero whole quantities, no duplicate variants, a warning when a line leaves stock negative, each line's unit price copied from the product, and an optional date. A Material Orders section, open to all employees, with a list, a detail page, and a create form. The form has a job type-ahead (active jobs only) and the same line-entry pattern as receipts: HTMX "Add line" and a variant type-ahead with on-hand stock and an archived badge. The table columns are Product/Color, On hand, Qty, and remove; managers also see Price per unit and Line total. There is no projected-stock column. Negative quantities are labeled "Return" inline. Help text explains that positive sends material out and negative returns it. Saving shows the before → after confirmation. Any employee can edit a saved order (job and lines) through an update service, following the receipt pattern: the create form pre-filled, stock moved by the difference, each edit logged and shown as edit history on the detail page. An edited line keeps its saved unit price; a newly added line copies the current price. Saving an edit requires an active job, as creating does (a manager reopens a closed job first). Orders cannot be deleted.
 
 The seed adds about 6 months of backdated orders and returns across the seeded jobs through the order service. This includes late returns on closed jobs and enough usage to put a few colors below threshold.
 
 ### Acceptance criteria
 
 - [ ] Service tests: send decreases and return increases stock, negative-stock warning, duplicates rejected, closed job rejected, rollback on failure, price snapshot unchanged after the product price later changes.
+- [ ] Update-service tests: changed, added and removed lines move stock by the difference; edited lines keep their price snapshot; closed job rejected; bad input rolls back; each edit is logged and a no-change save writes nothing.
 - [ ] The order form saves through the service, shows inline return labels, warnings and errors, then a before → after confirmation.
 - [ ] Archived variants can be sent and returned and are badged in the type-ahead.
 - [ ] Managers see price per unit and line totals on the form, list, and detail pages; non-managers never see price values in HTML.
-- [ ] Jobs with orders cannot be deleted; no edit or delete exists for orders.
+- [ ] Any employee can edit an order from its detail page; the edit history shows who changed what; jobs with orders and orders themselves cannot be deleted.
 - [ ] After seeding, every variant's stock equals its receipt lines minus its order lines (tested), and the reset flag still reproduces identical data.
 
 ---
@@ -194,13 +195,13 @@ A manager-only Analytics page with the dashboard-grid layout (prototype variant 
 
 ### What to build
 
-A DRF API under `/api/v1/` with token and session authentication. It provides token login, a current-user endpoint that returns the user's role, and read-only variants with search, filter, ordering and pagination. Jobs support list, create and update, with manager-only close and reopen actions. Orders support list, detail and create with nested lines. Receipts (manager-only) support list, detail and create with nested lines. Writes go through the same service functions as the web and return warnings in the response. Price fields are removed from every serializer for non-managers. There is no update or delete for orders and receipts. drf-spectacular generates the schema and the interactive docs.
+A DRF API under `/api/v1/` with token and session authentication. It provides token login, a current-user endpoint that returns the user's role, and read-only variants with search, filter, ordering and pagination. Jobs support list, create and update, with manager-only close and reopen actions. Orders support list, detail, create and update (PUT/PATCH) with nested lines. Receipts (manager-only) support list, detail, create and update with nested lines. Writes, updates included, go through the same service functions as the web and return warnings in the response; updates are logged in the same edit history. Price fields are removed from every serializer for non-managers. There is no delete for orders and receipts. drf-spectacular generates the schema and the interactive docs.
 
 ### Acceptance criteria
 
 - [ ] Token login returns a token; requests without credentials get 401; non-managers get 403 on receipts and job close/reopen.
 - [ ] `/api/v1/me/` returns username and role.
-- [ ] Creating an order or receipt through the API changes stock exactly as the web does, enforces the same validation, and returns warnings.
+- [ ] Creating or updating an order or receipt through the API changes stock exactly as the web does, enforces the same validation and permissions, logs edits, and returns warnings.
 - [ ] No price field appears in any API response for non-managers (tested across variants, orders, and receipts).
-- [ ] PUT/PATCH/DELETE on orders and receipts are not allowed.
+- [ ] DELETE on orders and receipts is not allowed.
 - [ ] `/api/schema/` and `/api/docs/` render.

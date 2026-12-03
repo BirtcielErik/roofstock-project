@@ -1,13 +1,16 @@
+from datetime import timedelta
 from io import StringIO
 
 import pytest
 from django.core.management import CommandError, call_command
-from django.db.models import Count
+from django.db.models import Count, Max, Min, Sum
+from django.utils import timezone
 
 from accounts.models import User
 from accounts.tests.factories import UserFactory
 from core import seed
-from inventory.models import Product, ProductVariant
+from inventory.models import Product, ProductVariant, SupplierReceipt, SupplierReceiptLine
+from inventory.services import create_receipt
 from inventory.tests.factories import ProductVariantFactory
 
 
@@ -25,6 +28,20 @@ def snapshot():
         sorted(
             ProductVariant.objects.values_list(
                 "product__name", "color", "swatch", "quantity", "is_active"
+            )
+        ),
+        sorted(
+            SupplierReceipt.objects.values_list(
+                "date", "type", "supplier", "reference", "notes", "received_by__username"
+            )
+        ),
+        sorted(
+            SupplierReceiptLine.objects.values_list(
+                "receipt__date",
+                "receipt__reference",
+                "variant__product__name",
+                "variant__color",
+                "quantity",
             )
         ),
     )
@@ -64,6 +81,55 @@ def test_seed_builds_curated_catalog(seeded):
     active = ProductVariant.objects.filter(is_active=True).select_related("product")
     low = [v for v in active if v.is_low]
     assert 2 <= len(low) <= 6
+
+
+def test_every_colors_stock_equals_the_sum_of_its_receipt_lines(seeded):
+    received = dict(
+        SupplierReceiptLine.objects.values("variant")
+        .annotate(total=Sum("quantity"))
+        .values_list("variant", "total")
+    )
+
+    for variant in ProductVariant.objects.all():
+        assert variant.quantity == received.get(variant.pk, 0), str(variant)
+
+
+def test_every_color_starts_with_one_opening_balance(seeded):
+    opening = SupplierReceipt.objects.get(type=SupplierReceipt.Type.OPENING_BALANCE)
+
+    assert opening.lines.count() == ProductVariant.objects.count()
+    assert opening.date == SupplierReceipt.objects.aggregate(first=Min("date"))["first"]
+    assert not opening.lines.filter(quantity__lte=0).exists()
+
+
+def test_receipts_cover_about_six_months(seeded):
+    today = timezone.localdate()
+    span = SupplierReceipt.objects.aggregate(first=Min("date"), last=Max("date"))
+    deliveries = SupplierReceipt.objects.filter(type=SupplierReceipt.Type.DELIVERY)
+    counts = SupplierReceipt.objects.filter(type=SupplierReceipt.Type.STOCK_COUNT)
+
+    assert today - timedelta(days=200) <= span["first"] <= today - timedelta(days=170)
+    assert today - timedelta(days=14) <= span["last"] <= today
+    assert deliveries.count() >= 15
+    assert set(deliveries.values_list("supplier", flat=True)) == {
+        "ABC Supply",
+        "Beacon Roofing Supply",
+        "SRS Distribution",
+    }
+    assert 2 <= counts.count() <= 4
+    assert counts.filter(lines__quantity__lt=0).exists()  # some counts found missing stock
+    assert set(SupplierReceipt.objects.values_list("received_by__username", flat=True)) == {
+        "manager"
+    }
+
+
+def test_seeded_stock_never_dips_below_one(seeded):
+    """Replaying receipts in date order, no color's running stock goes under 1."""
+    running = {}
+    lines = SupplierReceiptLine.objects.order_by("receipt__date", "receipt__pk", "pk")
+    for variant_id, quantity in lines.values_list("variant", "quantity"):
+        running[variant_id] = running.get(variant_id, 0) + quantity
+        assert running[variant_id] >= 1
 
 
 def test_seed_runs_without_reset_when_only_a_superuser_exists(db):
@@ -116,9 +182,11 @@ def test_seed_refuses_existing_data_without_reset():
 
 @pytest.mark.django_db
 def test_reset_keeps_superusers_and_reproduces_identical_data():
-    UserFactory(username="admin", is_superuser=True, is_staff=True)
+    admin = UserFactory(username="admin", is_superuser=True, is_staff=True)
     UserFactory(username="dana")
-    ProductVariantFactory(product__name="Shop-made flashing")
+    flashing = ProductVariantFactory(product__name="Shop-made flashing")
+    # A receipt protects its variant and user, so reset has to clear history first.
+    create_receipt(received_by=admin, supplier="Old supplier", lines=[(flashing, 3)])
 
     call_command("seed", "--reset", stdout=StringIO())
     first = snapshot()
@@ -128,5 +196,6 @@ def test_reset_keeps_superusers_and_reproduces_identical_data():
     assert "admin" in usernames()
     assert "dana" not in usernames()
     assert not Product.objects.filter(name="Shop-made flashing").exists()
+    assert not SupplierReceipt.objects.filter(supplier="Old supplier").exists()
     assert {"manager", "user"} <= usernames()
     assert first == second

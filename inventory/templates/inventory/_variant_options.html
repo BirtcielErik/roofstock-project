@@ -1,0 +1,22 @@
+{% comment %}
+  Type-ahead results for a line-entry row. line-entry.js copies the picked option into the row.
+  data-price is sent to managers only.
+{% endcomment %}
+{% if query %}
+  {% if variants %}
+  <ul class="menu w-full rounded-box border border-base-300 bg-base-100 shadow-xl" role="listbox">
+    {% for v in variants %}
+    <li>
+      <button type="button" role="option" class="flex items-center gap-2 text-left"
+              data-variant-option data-variant-id="{{ v.pk }}" data-on-hand="{{ v.quantity }}"
+              {% if user.is_manager %}data-price="{{ v.product.price }}"{% endif %}>
+        <span class="flex-1" data-variant-label>{% include "inventory/_variant_label.html" with variant=v %}</span>
+        <span class="text-xs tabular-nums opacity-60 whitespace-nowrap">{{ v.quantity }} on hand</span>
+      </button>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="rounded-box border border-base-300 bg-base-100 p-3 text-sm opacity-70 shadow-xl">No matches</div>
+  {% endif %}
+{% endif %}

@@ -1,0 +1,61 @@
+{% extends "core/base.html" %}
+{% load money %}
+
+{% block title %}Supplier Receipts{% endblock %}
+
+{% block content %}
+<div class="mb-4 flex flex-wrap items-center justify-between gap-4">
+  <h1 class="text-2xl font-bold">Supplier Receipts</h1>
+  <a href="{% url 'inventory:receipt_create' %}" class="btn btn-primary">+ New receipt</a>
+</div>
+
+{% if page.object_list %}
+<div class="overflow-x-auto rounded-box border border-base-300">
+  <table class="table table-sm">
+    <thead>
+      <tr>
+        <th>#</th>
+        <th>Date</th>
+        <th>Type</th>
+        <th>Supplier</th>
+        <th>Reference #</th>
+        <th class="text-right">Lines</th>
+        <th class="text-right">Total cost</th>
+        <th>Received by</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in page.object_list %}
+      <tr class="hover:bg-base-200" data-testid="receipt-row">
+        <td><a class="link link-hover" href="{% url 'inventory:receipt_detail' r.pk %}">#{{ r.pk }}</a></td>
+        <td class="whitespace-nowrap">{{ r.date|date:"M j, Y" }}</td>
+        <td><span class="badge badge-sm {% if r.type == 'delivery' %}badge-primary{% elif r.type == 'stock_count' %}badge-secondary{% else %}badge-ghost{% endif %} whitespace-nowrap">{{ r.get_type_display }}</span></td>
+        <td>{{ r.supplier|default:"—" }}</td>
+        <td>{{ r.reference|default:"—" }}</td>
+        <td class="text-right tabular-nums">{{ r.line_count }}</td>
+        <td class="text-right tabular-nums">{{ r.total_cost|usd }}</td>
+        <td>{{ r.received_by.get_full_name|default:r.received_by.username }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% if page.has_other_pages %}
+<div class="mt-4 flex items-center justify-between gap-4">
+  <span class="text-sm opacity-70">Page {{ page.number }} of {{ page.paginator.num_pages }} · {{ page.paginator.count }} receipts</span>
+  <div class="join">
+    {% if page.has_previous %}<a class="join-item btn btn-sm" href="?page={{ page.previous_page_number }}">« Newer</a>{% else %}<span class="join-item btn btn-sm btn-disabled">« Newer</span>{% endif %}
+    {% if page.has_next %}<a class="join-item btn btn-sm" href="?page={{ page.next_page_number }}">Older »</a>{% else %}<span class="join-item btn btn-sm btn-disabled">Older »</span>{% endif %}
+  </div>
+</div>
+{% endif %}
+<p class="mt-2 text-xs opacity-60">Total cost uses each product's current supplier price.</p>
+{% else %}
+<div class="card bg-base-200">
+  <div class="card-body">
+    <p>No receipts yet.</p>
+  </div>
+</div>
+{% endif %}
+{% endblock %}
