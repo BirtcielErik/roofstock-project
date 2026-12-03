@@ -1,0 +1,12 @@
+/* Tailwind entry point. Build with: uv run python manage.py tailwind build */
+@import "tailwindcss" source(none);
+
+/* Scan only Django templates (and Python files that may hold class names). */
+@source "../accounts";
+@source "../core";
+@source "../inventory";
+
+/* daisyUI 5 standalone bundle (vendored: tailwind/daisyui.mjs, v5.8.3). */
+@plugin "./daisyui.mjs" {
+  themes: business --default;
+}

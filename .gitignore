@@ -221,3 +221,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# RoofStock: compiled Tailwind CSS (build with `uv run python manage.py tailwind build`)
+core/static/css/app.css

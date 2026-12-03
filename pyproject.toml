@@ -1,0 +1,32 @@
+[project]
+name = "roofstock"
+version = "0.1.0"
+description = "Internal roofing material inventory management"
+requires-python = ">=3.14"
+dependencies = [
+    "django>=6.1.4",
+    "djangorestframework>=3.18.3",
+    "drf-spectacular>=0.30.0",
+]
+
+[dependency-groups]
+dev = [
+    "factory-boy>=3.3.3",
+    "pytailwindcss>=0.4.2",
+    "pytest>=9.2.0",
+    "pytest-django>=4.14.0",
+    "ruff>=0.17.6",
+]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings"
+python_files = ["test_*.py"]
+addopts = "--strict-markers"
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["*/migrations/*"]
+
+[tool.ruff.lint]
+# Modest rule set: pyflakes, pycodestyle, isort, pyupgrade, bugbear, django.
+select = ["F", "E", "W", "I", "UP", "B", "DJ"]

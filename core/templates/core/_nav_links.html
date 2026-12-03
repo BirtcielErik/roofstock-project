@@ -1,0 +1,10 @@
+<li><a href="{% url 'inventory:list' %}" class="{% if ns == 'inventory' and request.resolver_match.url_name == 'list' %}menu-active{% endif %}">Inventory</a></li>
+<li><a href="/jobs/">Jobs</a></li>
+<li><a href="/orders/">Material Orders</a></li>
+{% if user.is_manager %}
+<li><a href="/inventory/receipts/">Supplier Receipts</a></li>
+<li><a href="/analytics/">Analytics</a></li>
+{% endif %}
+{% if user.is_staff %}
+<li><a href="{% url 'admin:index' %}">Admin</a></li>
+{% endif %}

@@ -28,6 +28,38 @@ Each entry has this shape:
     - **Deviations:** recommendations overridden, follow-up questions asked
     - **Sideways:** failures, wrong turns, and how they were caught
 
+## 2026-12-02 — Implemented Phase 1: project skeleton, login, and navbar shell
+
+### Prompts
+1. `/implement @prd/roofstock.md @plans/roofstock.md Implement Phase 1`
+2. Go ahead with only 1 and 2
+3. Approved, go ahead and make it pass
+4. Yes, move on to the manager-only guard
+5. Approved, go ahead and make it pass
+6. Yes, implement the rest of Phase 1
+7. *(Correction, during manual verification)* The text above all of the input text boxes is too close to the box. When the input box is selected, the active border cuts off the bottom of the text above it
+8. That fixed things. Manual checks pass
+
+### Summary
+- **Outcome:**
+  - A uv-managed Django 6.1 project (`config`) with the `accounts`, `core` and `inventory` apps. The custom `accounts.User` (with `role` and an `is_manager` helper) is in the first migration.
+  - **TDD cycle 1, login required everywhere:** done with Django's `LoginRequiredMiddleware`, so new views are protected by default.
+  - **TDD cycle 2, the manager-only guard:** `accounts.permissions.manager_required` returns 403 to non-managers and redirects anonymous users. Afterwards I added a class-based `ManagerRequiredMixin`, tested normally.
+  - **Admin:** shows and filters by role. Users can be deactivated but not deleted.
+  - **Auth pages:** login, logout (POST) and password change, using Django's built-in views with DaisyUI templates.
+  - **Navbar:** manager-only items are hidden from non-managers, and Admin shows only for staff. Jobs, Orders, Receipts and Analytics use plain paths and 404 until their phases are built.
+  - **Placeholder:** the Inventory page is a placeholder.
+  - **CSS and JS:** built by `manage.py tailwind build|watch` (pytailwindcss, Tailwind v4.3.5), with DaisyUI 5.8.3 vendored at `tailwind/daisyui.mjs`. The compiled CSS is gitignored. HTMX 2.0.11 is vendored.
+  - **Checks:** Ruff config is in `pyproject.toml`. There are 29 pytest tests, covering the guard, navbar per role, auth flows, admin and smoke checks, and they run in under a second with a fast test hasher.
+  - **Docs:** `CLAUDE.md` gained Commands and Conventions sections, now that the tooling exists. `README.md` has setup steps.
+- **Deviations:**
+  - Of the three proposed TDD behaviors, the user kept only login-required and the manager guard. Navbar visibility was tested normally after the cycles.
+  - Superusers are not treated as managers; access follows `role` only, as the PRD says. I flagged this, and it was not changed.
+- **Sideways:**
+  - **Labels jammed against inputs:** the user found the form labels pressed against the inputs, with the focus outline cutting off the label text. I had used DaisyUI 4's `form-control`, which DaisyUI 5 removed. I switched both forms to DaisyUI 5's `fieldset` and `fieldset-legend` and confirmed the fix with headless-Chrome screenshots. My own screenshot pass before handing over had missed it.
+  - **Mixin bug before testing:** `ManagerRequiredMixin` first called `is_manager` on `AnonymousUser`, which would have raised an error. I caught it while writing the mixin and added tests that bypass the login middleware.
+  - **Screenshot server:** the "failed" notifications came from the scratch dev server used for screenshots, which I stopped on purpose.
+
 ## 2026-12-02 — Broke the PRD into a 9-phase plan and wrote the initial CLAUDE.md
 
 ### Prompts

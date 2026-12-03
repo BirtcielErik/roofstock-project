@@ -18,6 +18,18 @@ Internal, login-only Django app that tracks roofing material inventory per produ
 - Everything requires login. Price (supplier cost) is manager-only and must be removed from both templates and API serializers for non-managers.
 - Test factories are for tests only and are kept separate from the `seed` command.
 
+## Commands
+
+- Build CSS: `uv run python manage.py tailwind build` (or `watch`); DaisyUI is vendored at `tailwind/daisyui.mjs`.
+- Run: `uv run python manage.py migrate` then `uv run python manage.py runserver`.
+- Lint/format: `uv run ruff check .` and `uv run ruff format --check .`
+- Tests: `uv run pytest`
+
+## Conventions
+
+- Login is enforced by `LoginRequiredMiddleware`; mark public views `@login_not_required`.
+- Manager-only views use `accounts.permissions.manager_required` / `ManagerRequiredMixin` (403 for non-managers). Access follows `User.role`, not `is_superuser`.
+
 ## References
 
 - Requirements: `prd/roofstock.md`
