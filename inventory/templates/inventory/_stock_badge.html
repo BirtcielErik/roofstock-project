@@ -1,0 +1,6 @@
+{% comment %}Stock status for one variant: Negative (below zero) beats Low (at or below threshold). Icon + label, never color alone.{% endcomment %}
+{% if variant.quantity < 0 %}
+<span class="badge badge-error badge-sm gap-1 whitespace-nowrap" data-testid="badge-negative"><svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>Negative</span>
+{% elif variant.is_low %}
+<span class="badge badge-warning badge-sm gap-1 whitespace-nowrap" data-testid="badge-low"><svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14m0 0-6-6m6 6 6-6"/></svg>Low</span>
+{% endif %}

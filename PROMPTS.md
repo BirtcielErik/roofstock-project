@@ -28,6 +28,55 @@ Each entry has this shape:
     - **Deviations:** recommendations overridden, follow-up questions asked
     - **Sideways:** failures, wrong turns, and how they were caught
 
+## 2026-12-03 — Implemented Phase 5: inventory search, sort, filter, pagination and badges
+
+### Prompts
+1. `/implement @prd/roofstock.md @plans/roofstock.md Implement Phase 5`
+2. approved, go ahead
+3. approved, go ahead
+4. approved, go ahead
+5. approved, go ahead
+6. approved, go ahead
+7. approved, go ahead
+8. approved, go ahead
+9. *(Correction, during manual verification)* When using the back button to return to a previous page, the URL and sort stay correct, but the options selected in the sort form revert to their default state
+10. *(Correction, during manual verification)* It still does not work correctly. I changed the sort to color name, navigated to page 2, and when I press the back button, the sort by picker reverts to Product / color
+11. I want to change the indicator for a low stock product - would it be possible to get rid of the badge and instead have a dashed red-line border around that row?
+    - *(Answer to "What should negative-stock rows look like?")* Border + Negative badge (Recommended)
+12. approved, go ahead
+13. *(Correction, during manual verification)* The dashed red border does not appear - I did rebuild the CSS first
+14. *(Correction, during manual verification)* the bottom of the border is cut off
+15. On second thought, revert back to the low stock badge - it is more intuitive for a user
+16. manual checks pass, go ahead
+17. *(Correction, after rejecting the staging command)* Do not commit yet - You did not update PROMPTS.md
+
+### Summary
+- **Outcome:**
+  - **TDD cycle 1, search combined with sort:** every word must match the product name or the color. `search_query` in `inventory/views.py` is now shared with the variant type-ahead. Sorts are `product` (default, grouped), `on_hand`, `-on_hand` and `color`; an unknown value falls back to the default.
+  - **TDD cycle 2, "Low stock only" and badges:** `low=1` keeps rows at or below the threshold, negative ones included. `inventory/_stock_badge.html` shows "Low" (amber, arrow) or "Negative" (red, warning icon, instead of Low), each with an icon and label. It's reusable for Analytics.
+  - **TDD cycle 3, "N of M colors" on non-default sorts:** rows are flat, each with its product name. N is how many of the product's colors match the current filters across all pages; M is all of its colors the user can see. Single-color products get no hint, and the default sort keeps the grouped layout.
+  - **HTMX list:** one GET form holds search (300 ms delay), sort, "Low stock only" and, for managers, "Show archived", now a checkbox instead of a separate button. HTMX requests get `_inventory_results.html` and push the URL. A full load of the same URL renders the same view, and the response varies on `HX-Request`.
+  - **Pagination:** 25 per page, with Previous/Next links built with `{% querystring %}`, so they keep the other parameters. The list shows a "Page X of Y · N colors" count and an empty-filter message.
+  - **Back/Forward:** `hx-history="false"` makes Back re-request the page, which shows current stock. `core/static/js/url-state.js` resets any `data-url-state` form from the URL after any restore.
+  - **Docs:** CLAUDE.md's file map covers the list's URL parameters, the results partial, the badge partial and `url-state.js`.
+  - **Checks:** 186 tests, Ruff lint and format clean.
+- **Deviations:**
+  - **"Name" sort read as color name:** the plan lists product/color, on hand and name sorts. I read "name" as color name and added on-hand in both directions.
+  - **Definition of N in "N of M colors":** the plan doesn't define N. I chose "colors matching the current filters" and said so before writing the test.
+  - **"Show archived" became a checkbox:** a link outside the results area would have dropped the current filters after an HTMX change.
+  - **Low-stock border tried and dropped:** the user asked for a dashed red row border instead of the Low badge. I noted that the PRD calls for icon-plus-label badges and added a screen-reader label. The user took my recommendation to keep the Negative badge on negative rows. The cycle-2 test was revised and re-approved. After two browser fixes, the user reverted to the badge as more intuitive. The originally approved test, template and CSS were restored.
+  - **Additions not in the plan:** total-value notes when filters are on, and the history-restore handling.
+- **Sideways:**
+  - **Scaffolding in cycle 2:** the first run failed with an `IndexError` in the test helper, not an assertion. I added a `data-testid` hook on the color cell and re-ran to get a real RED.
+  - **Mechanical test repairs:** a Phase 2 test checked `>-3</td>`, and the on-hand cell now also holds the badge, so it now checks `>-3<`. Two seeded tests now look at the whole result list, not page 1.
+  - **Back button restored stale controls (found in the browser, two attempts):**
+    - HTMX snapshots copy HTML attributes, not live control state.
+    - `hx-history="false"` alone didn't fix it. HTMX 2.0.11 keeps snapshots in sessionStorage, which a hard refresh doesn't clear, so snapshots from before the fix were still served. I found this by reading the vendored HTMX source.
+    - `url-state.js` fixed it.
+  - **Border not drawn (found in the browser):** daisyUI's `.table` uses `border-collapse: separate`, where `<tr>` borders are never painted. The tests only checked HTML attributes, so they couldn't catch it. I moved the border onto the cells.
+  - **Bottom edge cut off (found in the browser):** daisyUI's cell divider sits in Tailwind's `utilities` layer, which beat my `components`-layer rule. Moving the rule to `utilities` fixed it. All of the border work was then reverted at the user's request.
+  - **Tried to stage before PROMPTS.md was updated:** my first PROMPTS.md edit failed because the anchor text didn't match the file's indentation. I sent the staging command in the same turn without checking the result. The user rejected it and pointed out the missing log, and the edit was redone before committing.
+
 ## 2026-12-03 — Implemented Phase 4: product management (managers)
 
 ### Prompts

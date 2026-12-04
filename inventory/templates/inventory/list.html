@@ -1,7 +1,8 @@
 {% extends "core/base.html" %}
-{% load money %}
+{% load money static %}
 
 {% block title %}Inventory{% endblock %}
+{% block scripts %}<script src="{% static 'js/url-state.js' %}" defer></script>{% endblock %}
 
 {% block content %}
 <div class="mb-4 flex flex-wrap items-center justify-between gap-4">
@@ -9,92 +10,58 @@
     <h1 class="text-2xl font-bold">Inventory</h1>
     {% if user.is_manager %}
     <a href="{% url 'inventory:product_create' %}" class="btn btn-primary btn-sm">+ New product</a>
-    {% if show_archived %}
-    <a href="{% url 'inventory:list' %}" class="btn btn-sm btn-outline btn-active" data-testid="archived-toggle" aria-pressed="true">Showing archived · Hide</a>
-    {% else %}
-    <a href="{% url 'inventory:list' %}?archived=1" class="btn btn-sm btn-outline" data-testid="archived-toggle" aria-pressed="false">Show archived</a>
-    {% endif %}
     {% endif %}
   </div>
-  {% if user.is_manager and variants %}
+  {% if user.is_manager %}
   <div class="stats border border-base-300 bg-base-200">
     <div class="stat py-3">
       <div class="stat-title">Total inventory value</div>
       <div class="stat-value text-2xl tabular-nums" data-testid="total-value">{{ total_value|usd }}</div>
-      <div class="stat-desc">Supplier cost × on hand, active items</div>
+      <div class="stat-desc">Supplier cost × on hand, all active items</div>
     </div>
   </div>
   {% endif %}
 </div>
 
-{% if variants %}
-<div class="overflow-x-auto rounded-box border border-base-300">
-  <table class="table table-sm">
-    <thead>
-      <tr>
-        <th>Product</th>
-        <th>Color</th>
-        <th>Unit</th>
-        <th class="text-right">On hand</th>
-        <th class="text-right">Low at</th>
-        {% if user.is_manager %}
-        <th class="text-right">Price / unit</th>
-        <th class="text-right">Extended cost</th>
-        {% endif %}
-      </tr>
-    </thead>
-    <tbody>
-      {% for v in variants %}
-      {% ifchanged v.product_id %}
-      <tr class="bg-base-200" data-testid="product-group">
-        <th colspan="{% if user.is_manager %}7{% else %}5{% endif %}" class="font-semibold">
-          <span class="flex flex-wrap items-center gap-2">
-            {{ v.product.name }}
-            {% if not v.product.is_active %}<span class="badge badge-warning badge-sm" data-testid="archived-badge">Archived</span>{% endif %}
-            {% if user.is_manager %}
-            <a href="{% url 'inventory:product_edit' v.product_id %}" class="link link-info text-xs font-normal">{% if not v.product.is_active %}Edit / restore{% else %}Edit{% endif %}</a>
-            {% endif %}
-          </span>
-        </th>
-      </tr>
-      {% endifchanged %}
-      <tr data-testid="variant-row"{% if v.is_archived %} class="opacity-70"{% endif %}>
-        <td></td>
-        <td>
-          <span class="flex flex-wrap items-center gap-2">
-            {% include "inventory/_swatch.html" with variant=v %}
-            {% if v.color %}{{ v.color }}{% else %}<span class="opacity-60">Single color</span>{% endif %}
-            {% if not v.is_active %}
-            <span class="badge badge-warning badge-sm" data-testid="archived-badge">Archived</span>
-            <a href="{% url 'inventory:product_edit' v.product_id %}" class="link link-info text-xs">Restore</a>
-            {% endif %}
-          </span>
-        </td>
-        <td>{{ v.product.get_unit_display }}</td>
-        <td class="text-right tabular-nums">{{ v.quantity }}</td>
-        <td class="text-right tabular-nums opacity-70">{{ v.product.low_stock_threshold }}</td>
-        {% if user.is_manager %}
-        <td class="text-right tabular-nums">{{ v.product.price|usd }}</td>
-        <td class="text-right tabular-nums">{{ v.extended_cost|usd }}</td>
-        {% endif %}
-      </tr>
+{% comment %}
+Every control lives in one GET form, so the URL always holds the whole view. Without JavaScript
+the form submits normally; with HTMX it swaps only the results and pushes the URL. Changing any
+filter drops the page number, so results start at page 1.
+Back/Forward: hx-history="false" stops HTMX snapshotting this page, so Back re-requests the URL
+(a history restore) and shows current stock. data-url-state makes url-state.js reset the
+controls from the URL after any restore, including snapshots already in sessionStorage.
+{% endcomment %}
+<form id="inventory-filters" action="{% url 'inventory:list' %}" method="get" role="search" hx-history="false" data-url-state
+      class="mb-4 flex flex-wrap items-end gap-3"
+      hx-get="{% url 'inventory:list' %}" hx-target="#inventory-results" hx-push-url="true"
+      hx-trigger="submit, input changed delay:300ms from:#inventory-q, change from:#inventory-sort, change from:.filter-toggle">
+  <fieldset class="fieldset py-0">
+    <legend class="fieldset-legend">Search</legend>
+    <input type="search" id="inventory-q" name="q" value="{{ query }}" placeholder="Product or color"
+           class="input input-sm w-64" autocomplete="off">
+  </fieldset>
+  <fieldset class="fieldset py-0">
+    <legend class="fieldset-legend">Sort by</legend>
+    <select id="inventory-sort" name="sort" class="select select-sm w-52">
+      {% for value, label in sorts.items %}
+      <option value="{{ value }}"{% if value == sort %} selected{% endif %}>{{ label }}</option>
       {% endfor %}
-    </tbody>
-    {% if user.is_manager %}
-    <tfoot>
-      <tr class="border-t-2 border-base-300 text-base-content">
-        <th colspan="6" class="text-right">Total inventory value{% if show_archived %} <span class="font-normal opacity-60">(active items only)</span>{% endif %}</th>
-        <th class="text-right tabular-nums">{{ total_value|usd }}</th>
-      </tr>
-    </tfoot>
-    {% endif %}
-  </table>
+    </select>
+  </fieldset>
+  <label class="label h-8 cursor-pointer gap-2 text-sm text-base-content">
+    <input type="checkbox" name="low" value="1" class="checkbox checkbox-sm filter-toggle"{% if low_only %} checked{% endif %}>
+    Low stock only
+  </label>
+  {% if user.is_manager %}
+  <label class="label h-8 cursor-pointer gap-2 text-sm text-base-content">
+    <input type="checkbox" name="archived" value="1" class="checkbox checkbox-sm filter-toggle" data-testid="archived-toggle"{% if show_archived %} checked{% endif %}>
+    Show archived
+  </label>
+  {% endif %}
+  <noscript><button type="submit" class="btn btn-sm">Apply</button></noscript>
+</form>
+
+<div id="inventory-results" aria-live="polite">
+  {% include "inventory/_inventory_results.html" %}
 </div>
-{% else %}
-<div class="card bg-base-200">
-  <div class="card-body">
-    <p>No products yet.</p>
-  </div>
-</div>
-{% endif %}
 {% endblock %}

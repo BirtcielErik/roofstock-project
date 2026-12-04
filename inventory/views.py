@@ -7,6 +7,7 @@ from django.db import transaction
 from django.db.models import Count, DecimalField, F, Q, Sum
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils.cache import patch_vary_headers
 from django.views.decorators.http import require_GET
 
 from accounts.permissions import manager_required
@@ -25,28 +26,102 @@ from .services import NewColor, add_colors, create_receipt, update_receipt
 
 MONEY = DecimalField(max_digits=14, decimal_places=2)
 RECEIPTS_PER_PAGE = 25
+INVENTORY_PER_PAGE = 25
 SEARCH_LIMIT = 10
 
+# Inventory list sorts: URL value -> (label, ordering). The default keeps the grouped layout.
+DEFAULT_SORT = "product"
+SORTS = {
+    "product": ("Product / color", ("product__name", "color")),
+    "on_hand": ("On hand, low → high", ("quantity", "product__name", "color")),
+    "-on_hand": ("On hand, high → low", ("-quantity", "product__name", "color")),
+    "color": ("Color name", ("color", "product__name")),
+}
 
+
+def search_query(text):
+    """Every word must appear in the product name or the color."""
+    query = Q()
+    for word in text.split():
+        query &= Q(product__name__icontains=word) | Q(color__icontains=word)
+    return query
+
+
+@require_GET
 def inventory_list(request):
     """One row per active color of an active product, grouped by product then color.
 
-    Managers can add ``?archived=1`` to include archived products and colors; for everyone else
-    the parameter is ignored.
+    All state lives in the query string so views can be bookmarked and shared: ``q`` (search),
+    ``sort``, ``low=1`` (low stock only) and ``page``. Managers can add ``archived=1`` to include
+    archived products and colors; for everyone else the parameter is ignored. HTMX requests get
+    just the results partial; a full load of the same URL renders the same results.
     """
+    params = request.GET
     active = ProductVariant.objects.filter(is_active=True, product__is_active=True)
-    show_archived = request.user.is_manager and request.GET.get("archived") == "1"
-    variants = (
-        (ProductVariant.objects.all() if show_archived else active)
-        .select_related("product")
-        .order_by("product__name", "color")
-    )
-    context = {"variants": variants, "show_archived": show_archived}
+    show_archived = request.user.is_manager and params.get("archived") == "1"
+    sort = params.get("sort") if params.get("sort") in SORTS else DEFAULT_SORT
+    query = params.get("q", "").strip()
+    low_only = params.get("low") == "1"
+
+    visible = ProductVariant.objects.all() if show_archived else active
+    variants = visible.filter(search_query(query))
+    if low_only:
+        # At or below threshold; negative stock is always below it.
+        variants = variants.filter(quantity__lte=F("product__low_stock_threshold"))
+    variants = variants.select_related("product").order_by(*SORTS[sort][1], "pk")
+    page = Paginator(variants, INVENTORY_PER_PAGE).get_page(params.get("page"))
+    grouped = sort == DEFAULT_SORT
+    if not grouped:
+        add_colors_hint(page.object_list, matching=variants, visible=visible)
+
+    context = {
+        "page": page,
+        "variants": page.object_list,
+        "grouped": grouped,
+        "show_archived": show_archived,
+        "query": query,
+        "sort": sort,
+        "sorts": {value: label for value, (label, _) in SORTS.items()},
+        "low_only": low_only,
+        "filtered": bool(query) or low_only,
+    }
     # Cost figures reveal the supplier price, so only managers get them. The total always
-    # covers active items only.
+    # covers active items only, whatever the filters.
     if request.user.is_manager:
         context["total_value"] = total_value(active)
-    return render(request, "inventory/list.html", context)
+    # A history restore (back button with an empty cache) needs the whole page.
+    partial = request.headers.get("HX-Request") and not request.headers.get(
+        "HX-History-Restore-Request"
+    )
+    template = "inventory/_inventory_results.html" if partial else "inventory/list.html"
+    response = render(request, template, context)
+    # The same URL serves the partial and the full page, so caches must keep them apart.
+    patch_vary_headers(response, ["HX-Request"])
+    return response
+
+
+def add_colors_hint(rows, *, matching, visible):
+    """Set ``colors_matching`` / ``colors_total`` on each row for the "N of M colors" hint.
+
+    N counts the product's colors in the whole filtered result (every page); M counts all of
+    its colors the user can see. Two grouped queries, limited to the products on ``rows``.
+    """
+    rows = list(rows)
+    product_ids = {v.product_id for v in rows}
+
+    def per_product(queryset):
+        counts = (
+            queryset.filter(product_id__in=product_ids)
+            .order_by()
+            .values("product_id")
+            .annotate(n=Count("pk"))
+        )
+        return {c["product_id"]: c["n"] for c in counts}
+
+    matching_counts, total_counts = per_product(matching), per_product(visible)
+    for v in rows:
+        v.colors_matching = matching_counts[v.product_id]
+        v.colors_total = total_counts[v.product_id]
 
 
 def total_value(variants):
@@ -66,11 +141,8 @@ def variant_search(request):
     words = request.GET.get("q", "").split()
     variants = ProductVariant.objects.none()
     if words:
-        query = Q()
-        for word in words:
-            query &= Q(product__name__icontains=word) | Q(color__icontains=word)
         variants = (
-            ProductVariant.objects.filter(query)
+            ProductVariant.objects.filter(search_query(request.GET.get("q", "")))
             .select_related("product")
             # Active colors first; archived ones stay findable for repairs and corrections.
             .order_by(
