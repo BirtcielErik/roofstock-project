@@ -1,7 +1,7 @@
 ---
 name: implement
 description: Implement one approved phase from a PRD and plan using feedback loops.
-argument-hint: "@prd/<feature>.md @plans/<feature>.md implement phase <N>"
+argument-hint: "@plans/<feature>.md implement phase <N>"
 disable-model-invocation: true
 ---
 
@@ -9,8 +9,16 @@ disable-model-invocation: true
 
 ## 1. Understand the Phase
 
-Read the referenced PRD and plan. Explore the codebase to understand the relevant files,
-patterns, and conventions. If the request does not identify a phase, ask which one.
+If the request does not identify a phase, ask which one.
+
+Keep the up-front reading small; tokens spent exploring are tokens not spent building.
+
+- From the plan, use the architectural decisions header and the phase's own section. Grep
+  the PRD only when a detail is unclear; don't read it whole.
+- Rely on CLAUDE.md (including its file map) for conventions and locations.
+- Read only the files the phase will change, plus one existing test file for test style.
+  Use Grep or partial reads for anything else.
+- Open other files (JS, seed, templates, PROMPTS.md) only when the work reaches them.
 
 Implement only that phase. Do not begin the next one.
 

@@ -5,7 +5,17 @@
 
 {% block content %}
 <div class="mb-4 flex flex-wrap items-center justify-between gap-4">
-  <h1 class="text-2xl font-bold">Inventory</h1>
+  <div class="flex flex-wrap items-center gap-3">
+    <h1 class="text-2xl font-bold">Inventory</h1>
+    {% if user.is_manager %}
+    <a href="{% url 'inventory:product_create' %}" class="btn btn-primary btn-sm">+ New product</a>
+    {% if show_archived %}
+    <a href="{% url 'inventory:list' %}" class="btn btn-sm btn-outline btn-active" data-testid="archived-toggle" aria-pressed="true">Showing archived · Hide</a>
+    {% else %}
+    <a href="{% url 'inventory:list' %}?archived=1" class="btn btn-sm btn-outline" data-testid="archived-toggle" aria-pressed="false">Show archived</a>
+    {% endif %}
+    {% endif %}
+  </div>
   {% if user.is_manager and variants %}
   <div class="stats border border-base-300 bg-base-200">
     <div class="stat py-3">
@@ -37,15 +47,27 @@
       {% for v in variants %}
       {% ifchanged v.product_id %}
       <tr class="bg-base-200" data-testid="product-group">
-        <th colspan="{% if user.is_manager %}7{% else %}5{% endif %}" class="font-semibold">{{ v.product.name }}</th>
+        <th colspan="{% if user.is_manager %}7{% else %}5{% endif %}" class="font-semibold">
+          <span class="flex flex-wrap items-center gap-2">
+            {{ v.product.name }}
+            {% if not v.product.is_active %}<span class="badge badge-warning badge-sm" data-testid="archived-badge">Archived</span>{% endif %}
+            {% if user.is_manager %}
+            <a href="{% url 'inventory:product_edit' v.product_id %}" class="link link-info text-xs font-normal">{% if not v.product.is_active %}Edit / restore{% else %}Edit{% endif %}</a>
+            {% endif %}
+          </span>
+        </th>
       </tr>
       {% endifchanged %}
-      <tr data-testid="variant-row">
+      <tr data-testid="variant-row"{% if v.is_archived %} class="opacity-70"{% endif %}>
         <td></td>
         <td>
-          <span class="flex items-center gap-2">
+          <span class="flex flex-wrap items-center gap-2">
             {% include "inventory/_swatch.html" with variant=v %}
             {% if v.color %}{{ v.color }}{% else %}<span class="opacity-60">Single color</span>{% endif %}
+            {% if not v.is_active %}
+            <span class="badge badge-warning badge-sm" data-testid="archived-badge">Archived</span>
+            <a href="{% url 'inventory:product_edit' v.product_id %}" class="link link-info text-xs">Restore</a>
+            {% endif %}
           </span>
         </td>
         <td>{{ v.product.get_unit_display }}</td>
@@ -61,7 +83,7 @@
     {% if user.is_manager %}
     <tfoot>
       <tr class="border-t-2 border-base-300 text-base-content">
-        <th colspan="6" class="text-right">Total inventory value</th>
+        <th colspan="6" class="text-right">Total inventory value{% if show_archived %} <span class="font-normal opacity-60">(active items only)</span>{% endif %}</th>
         <th class="text-right tabular-nums">{{ total_value|usd }}</th>
       </tr>
     </tfoot>

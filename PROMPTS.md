@@ -28,6 +28,92 @@ Each entry has this shape:
     - **Deviations:** recommendations overridden, follow-up questions asked
     - **Sideways:** failures, wrong turns, and how they were caught
 
+## 2026-12-03 — Implemented Phase 4: product management (managers)
+
+### Prompts
+1. `/implement @plans/roofstock.md Implement Phase 4`
+2. yes, go ahead
+3. yes, make it pass
+4. yes, go ahead
+5. Show the red step
+6. yes, restore the guards
+7. yes, go ahead
+8. yes, make it pass
+9. Continue with the rest of the phase
+10. *(Correction, during manual verification)* The edit and restore links on the inventory page are too dark - the blue is barely visible against the black background
+11. *(Correction, during manual verification)* Having to use a hexcode to pick a color swatch is not user friendly - the users of the app are not developers.
+12. Can we get something a little simpler for the color picker? Maybe a picker that has preset color choices so that Weathered Wood can be the same swatch across multiple products?
+13. Manual checks pass
+
+### Summary
+- **Outcome:**
+  - **TDD cycle 1, starting stock becomes one "Opening balance" receipt:** `add_colors(product, colors=[NewColor(...)], added_by=...)` in `inventory/services.py` creates the new colors at 0 and passes any starting quantities to `create_receipt` as a single Opening balance receipt. It returns `None` when nothing starts with stock, and runs in one transaction, so a rejected quantity rolls back the new colors too.
+  - **TDD cycle 2, the product form can't change stock:** existing colors have no quantity field, and they are saved with `update_fields=["color", "swatch", "is_active"]`, so neither a forged POST value nor a stale stock count can be written.
+  - **TDD cycle 3, "Show archived" is manager-only:** `?archived=1` adds archived products and colors for managers and is ignored for everyone else. The total inventory value still covers active items only.
+  - **Product form (`/inventory/products/new/`, `/inventory/products/<pk>/edit/`, manager-only):**
+    - Fields: name, unit, price and low-stock threshold, plus an Active box on edit for archiving and restoring.
+    - An inline color table with HTMX "+ Add color" (`/inventory/products/new/color/`). Starting qty is shown on new rows only; existing rows show on-hand stock and an Active box.
+    - Leaving every row blank makes a single-color product.
+    - Duplicate colors get a readable error.
+    - Archiving something that still holds stock saves and shows a warning.
+  - **Swatch palette:** `inventory/swatches.py` holds 25 named roofing colors: the seed's 19 plus 6 common ones. The swatch is a dropdown of names with a live color dot (`core/static/js/swatch-picker.js`).
+    - Typing a preset name selects its swatch, in the browser and on save. A manual pick wins over the name.
+    - A saved swatch that isn't a preset stays as a "Custom" option on its row only.
+    - A seed test keeps seeded swatches equal to the palette.
+  - **Inventory list:** for managers, "+ New product", a Show/Hide archived toggle, Edit links per product, and Archived badges with Restore links that go to the edit page.
+  - **Checks:** 177 tests, Ruff lint and format clean.
+- **Deviations:**
+  - **Restore goes through the edit page:** the plan lists no restore URL, so restoring means ticking Active on the product form, reached from a Restore link on the list. I offered to add a one-click restore button, and the user didn't ask for it.
+  - **Swatch input changed twice at the user's request:** a hex text box, then the browser's color picker, then the preset dropdown with name matching.
+  - **Additions not in the plan:** the `/inventory/products/new/color/` route for "Add color", and the single-color fallback when no colors are entered.
+- **Sideways:**
+  - **TDD cycle 2 skipped RED at first:** I built the product form and view as scaffolding with the guards already in place, so the test passed on its first run. I said so, and at the user's request temporarily put back a naive version (a quantity field on every row, saved directly). The test then failed with `999 == 30`, and I restored the guards. The `update_fields` part only matters when two saves overlap, and the test doesn't cover it.
+  - **One test too many in cycle 1:** I wrote two tests for the first behavior. I removed the second before running anything and added it after the cycle as a normal test.
+  - **Test confused by waiting messages:** two archive tests checked raw list HTML, which also contained the archive warning still waiting to be displayed. They now check the list's `variants` context.
+  - **Links too dark (found in the browser):** `link-primary` is a dark navy in the Business theme. Switched to `link-info`.
+  - **Color picker side effects:** a color picker always submits a value, so I had to make untouched pickers count as unchanged. The preset dropdown that replaced it doesn't have this problem.
+  - **Lint:** import order fixed by hand.
+
+## 2026-12-03 — Started Phase 4; trimmed up-front exploration in the implement skill and CLAUDE.md
+
+### Prompts
+1. `/implement @prd/roofstock.md @plans/roofstock.md Implement Phase 4`
+2. Is there a way for you to read less files at the beginning of implementing a new phase? You are using a lot of tokens before we even start implementation
+3. Make changes 2 and 3
+4. Append a session log to PROMPTS.md at the repo root, under today's date, newest entry at the top. Record every prompt I gave you this session, in order, including any corrections. End the entry with a short summary: the outcome, any places where I deviated from a recommended answer or asked follow-up questions, and anything that went sideways.
+
+### Summary
+- **Outcome:**
+  - **Phase 4 not started in code.** I proposed three TDD behaviors and am waiting for approval:
+    1. A new product's starting quantities become one "Opening balance" receipt with matching lines.
+    2. Editing a product can't change stored stock.
+    3. "Show archived" is manager-only.
+
+    No application code was written and nothing was committed.
+  - **`.claude/skills/implement/SKILL.md`:** step 1 now keeps the up-front reading small:
+    - From the plan, read only the decisions header and the phase's own section; grep the PRD when needed instead of reading it whole.
+    - Rely on CLAUDE.md for conventions and file locations.
+    - Read only the files the phase will change, plus one test file for style.
+    - Open JS, the seed, templates and PROMPTS.md only when the work reaches them.
+
+    The suggested usage now leaves out the PRD: `/implement @plans/<feature>.md implement phase <N>`.
+  - **`CLAUDE.md`:** a new "File map" section lists where things live: the stock services, forms and the line formset, the line-entry templates and JS, the shared templates and money filter, and the test factories and fixtures.
+  - **Memory:** a saved preference to read only what a phase touches and open other files lazily.
+- **Deviations:**
+  - **Follow-up question about token use:** I listed what had been unnecessary and proposed three changes:
+    1. Drop the PRD from the `/implement` arguments.
+    2. Tighten the implement skill.
+    3. Add a file map to CLAUDE.md.
+
+    The user chose 2 and 3. Option 1 is reflected only in the skill's suggested usage; how the command is invoked is up to the user.
+- **Sideways:**
+  - **Over-reading before proposing anything:** I read about 20 files before proposing TDD behaviors:
+    - all of PROMPTS.md
+    - the full receipt-view, seed and inventory-list test modules
+    - `line-entry.js`, `seed.py`, `base.html`, `permissions.py` and several partials
+
+    The `@` arguments had also loaded the full PRD and plan. Most of this wasn't needed to choose the behaviors. The user caught it, which led to the skill and CLAUDE.md changes above.
+
 ## 2026-12-02 — Implemented Phase 3: supplier receipts with type-ahead line entry, plus receipt editing
 
 ### Prompts

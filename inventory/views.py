@@ -3,6 +3,7 @@ from decimal import Decimal
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.db.models import Count, DecimalField, F, Q, Sum
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404, redirect, render
@@ -10,9 +11,17 @@ from django.views.decorators.http import require_GET
 
 from accounts.permissions import manager_required
 
-from .forms import MAX_LINES, LineForm, LineFormSet, ReceiptForm
-from .models import ProductVariant, SupplierReceipt
-from .services import create_receipt, update_receipt
+from .forms import (
+    MAX_COLORS,
+    MAX_LINES,
+    LineForm,
+    LineFormSet,
+    ProductForm,
+    ReceiptForm,
+    VariantFormSet,
+)
+from .models import Product, ProductVariant, SupplierReceipt
+from .services import NewColor, add_colors, create_receipt, update_receipt
 
 MONEY = DecimalField(max_digits=14, decimal_places=2)
 RECEIPTS_PER_PAGE = 25
@@ -20,16 +29,23 @@ SEARCH_LIMIT = 10
 
 
 def inventory_list(request):
-    """One row per active color of an active product, grouped by product then color."""
+    """One row per active color of an active product, grouped by product then color.
+
+    Managers can add ``?archived=1`` to include archived products and colors; for everyone else
+    the parameter is ignored.
+    """
+    active = ProductVariant.objects.filter(is_active=True, product__is_active=True)
+    show_archived = request.user.is_manager and request.GET.get("archived") == "1"
     variants = (
-        ProductVariant.objects.filter(is_active=True, product__is_active=True)
+        (ProductVariant.objects.all() if show_archived else active)
         .select_related("product")
         .order_by("product__name", "color")
     )
-    context = {"variants": variants}
-    # Cost figures reveal the supplier price, so only managers get them.
+    context = {"variants": variants, "show_archived": show_archived}
+    # Cost figures reveal the supplier price, so only managers get them. The total always
+    # covers active items only.
     if request.user.is_manager:
-        context["total_value"] = total_value(variants)
+        context["total_value"] = total_value(active)
     return render(request, "inventory/list.html", context)
 
 
@@ -63,6 +79,120 @@ def variant_search(request):
         )
     return render(
         request, "inventory/_variant_options.html", {"variants": variants, "query": words}
+    )
+
+
+# ----- Products (managers) -----
+
+
+@manager_required
+def product_create(request):
+    return product_form_page(request)
+
+
+@manager_required
+def product_edit(request, pk):
+    return product_form_page(request, get_object_or_404(Product, pk=pk))
+
+
+def product_form_page(request, product=None):
+    """New product (``product`` None) or edit of one, with its colors in one inline table.
+
+    Existing colors can be renamed, recolored, archived and restored, but their stock is never
+    touched here. New colors may carry a starting quantity, recorded by ``add_colors`` as an
+    "Opening balance" receipt.
+    """
+    editing = product is not None
+    product = product or Product()
+    form = ProductForm(request.POST or None, instance=product)
+    formset = VariantFormSet(
+        request.POST or None,
+        instance=product,
+        prefix="variants",
+        queryset=ProductVariant.objects.order_by("color"),
+    )
+    if request.method == "POST" and form.is_valid() and formset.is_valid():
+        result, archived = save_product(request.user, form, formset)
+        return product_saved_redirect(request, form.instance, result, archived, editing)
+
+    if request.method == "POST":
+        # As on receipts: re-show saved colors and the new rows the user filled in, skipping
+        # blank rows and gaps left by rows removed in the browser. Keep one new row to type in.
+        new_rows = [f for f in formset.extra_forms if f.has_changed()] or formset.extra_forms[:1]
+        rows = formset.initial_forms + new_rows
+    else:
+        rows = formset.forms
+    return render(
+        request,
+        "inventory/product_form.html",
+        {"form": form, "formset": formset, "rows": rows, "product": product if editing else None},
+    )
+
+
+@transaction.atomic
+def save_product(user, form, formset):
+    """Save the product, its edited colors and its new ones. Returns the opening-balance
+    ``ReceiptResult`` (or None) and the archived items that still hold stock."""
+    product = form.save()
+    archived_with_stock = []
+    if "is_active" in form.changed_data and not product.is_active:
+        on_hand = sum(v.quantity for v in product.variants.all())
+        if on_hand:
+            archived_with_stock.append((product.name, on_hand))
+
+    for variant_form in formset.initial_forms:
+        if not variant_form.has_changed():
+            continue
+        variant = variant_form.save(commit=False)
+        # Only the edited fields: writing the whole row would put back a stale stock count.
+        variant.save(update_fields=["color", "swatch", "is_active"])
+        if "is_active" in variant_form.changed_data and not variant.is_active and variant.quantity:
+            archived_with_stock.append((str(variant), variant.quantity))
+
+    new_colors = [
+        NewColor(f.cleaned_data["color"], f.cleaned_data["swatch"], f.cleaned_data["quantity"] or 0)
+        for f in formset.extra_forms
+        if f.has_changed()
+    ]
+    if not new_colors and not product.variants.exists():
+        new_colors = [NewColor()]  # nothing entered: a single-color product
+    result = add_colors(product, colors=new_colors, added_by=user)
+    return result, archived_with_stock
+
+
+def product_saved_redirect(request, product, result, archived_with_stock, editing):
+    verb = "updated" if editing else "created"
+    messages.success(request, f"{product.name} {verb}.")
+    if result:
+        messages.info(
+            request,
+            f"Starting stock was recorded on Opening balance receipt #{result.receipt.pk}.",
+        )
+    for name, on_hand in archived_with_stock:
+        messages.warning(
+            request,
+            f"{name} was archived with {on_hand} still on hand. It stays in stock counts and can "
+            "still be used on receipts and orders.",
+        )
+    return redirect("inventory:product_edit", pk=product.pk)
+
+
+@manager_required
+@require_GET
+def product_color_row(request):
+    """HTMX "Add color": one blank new-color row, plus the bumped TOTAL_FORMS (out of band)."""
+    try:
+        index = int(request.GET.get("variants-TOTAL_FORMS", ""))
+    except ValueError:
+        index = 0
+    index = max(0, min(index, MAX_COLORS))
+    row = VariantFormSet(instance=Product(), prefix="variants").empty_form
+    row.prefix = f"variants-{index}"
+    row.use_required_attribute = False
+    return render(
+        request,
+        "inventory/_product_color_added.html",
+        {"row": row, "total_forms": index + 1},
     )
 
 

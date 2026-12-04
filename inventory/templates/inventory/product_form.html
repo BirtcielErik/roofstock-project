@@ -1,0 +1,104 @@
+{% extends "core/base.html" %}
+{% load static %}
+
+{% block title %}{% if product %}Edit {{ product.name }}{% else %}New product{% endif %}{% endblock %}
+
+{% block scripts %}
+<script src="{% static 'js/line-entry.js' %}" defer></script>
+<script src="{% static 'js/swatch-picker.js' %}" defer></script>
+{% endblock %}
+
+{% block content %}
+<div class="breadcrumbs text-sm">
+  <ul>
+    <li><a href="{% url 'inventory:list' %}">Inventory</a></li>
+    {% if product %}<li>{{ product.name }}</li><li>Edit</li>{% else %}<li>New product</li>{% endif %}
+  </ul>
+</div>
+<h1 class="mb-4 flex flex-wrap items-center gap-3 text-2xl font-bold">
+  {% if product %}Edit {{ product.name }}{% else %}New product{% endif %}
+  {% if product and not product.is_active %}<span class="badge badge-warning">Archived</span>{% endif %}
+</h1>
+
+<form method="post" class="card bg-base-200" novalidate>
+  {% csrf_token %}
+  <div class="card-body gap-5">
+    {% if form.non_field_errors %}
+    <div role="alert" class="alert alert-error">
+      {% for error in form.non_field_errors %}<span>{{ error }}</span>{% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="grid gap-x-4 md:grid-cols-2 lg:grid-cols-4">
+      {% for field in form %}{% if field.name != "is_active" %}
+      <div class="fieldset{% if field.name == 'name' %} md:col-span-2 lg:col-span-1{% endif %}">
+        <label for="{{ field.id_for_label }}" class="fieldset-legend">{{ field.label }}</label>
+        {{ field }}
+        {% if field.name == "low_stock_threshold" %}<span class="label">"Low" at or below this count</span>{% endif %}
+        {% for error in field.errors %}<span class="text-sm text-error">{{ error }}</span>{% endfor %}
+      </div>
+      {% endif %}{% endfor %}
+    </div>
+
+    {% if form.is_active %}
+    <div class="fieldset">
+      <label class="label gap-2">
+        {{ form.is_active }}
+        <span>Active</span>
+      </label>
+      <span class="label text-sm" data-testid="archive-help">
+        Uncheck to archive the product: it leaves the inventory list but stays usable on receipts and
+        orders. Archiving doesn't change stock.
+      </span>
+    </div>
+    {% endif %}
+
+    <div>
+      <h2 class="mb-1 text-lg font-semibold">Colors</h2>
+      <p class="mb-3 text-sm opacity-70" data-testid="color-help">
+        Leave the color blank for a single-color product. Pick a swatch from the list; typing a
+        color name that's on it (e.g. "Weathered Wood") picks the matching swatch for you. A starting quantity can be entered only for
+        a new color; it is recorded as an "Opening balance" receipt. To change stock of an existing
+        color, enter a supplier receipt. Uncheck Active to archive a color.
+      </p>
+
+      {% if formset.non_form_errors %}
+      <div role="alert" class="alert alert-error mb-3">
+        <ul class="list-inside list-disc">
+          {% for error in formset.non_form_errors %}<li>{{ error }}</li>{% endfor %}
+        </ul>
+      </div>
+      {% endif %}
+
+      {{ formset.management_form }}
+      <div class="overflow-x-auto rounded-box border border-base-300 bg-base-100">
+        <table class="table" data-line-table>
+          <thead>
+            <tr>
+              <th>Color</th>
+              <th>Swatch</th>
+              <th class="text-right">On hand</th>
+              <th>Starting qty</th>
+              <th>Status</th>
+              <th><span class="sr-only">Remove</span></th>
+            </tr>
+          </thead>
+          <tbody id="color-rows">
+            {% for row in rows %}{% include "inventory/_product_color_row.html" %}{% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div class="mt-3">
+        <button type="button" class="btn btn-sm btn-outline"
+                hx-get="{% url 'inventory:product_color_row' %}" hx-include="#id_variants-TOTAL_FORMS"
+                hx-target="#color-rows" hx-swap="beforeend">+ Add color</button>
+      </div>
+    </div>
+
+    <div class="card-actions justify-end">
+      <a href="{% url 'inventory:list' %}" class="btn btn-ghost">Cancel</a>
+      <button type="submit" class="btn btn-primary">{% if product %}Save changes{% else %}Create product{% endif %}</button>
+    </div>
+  </div>
+</form>
+{% endblock %}

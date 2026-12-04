@@ -11,7 +11,17 @@ from accounts.tests.factories import UserFactory
 from core import seed
 from inventory.models import Product, ProductVariant, SupplierReceipt, SupplierReceiptLine
 from inventory.services import create_receipt
+from inventory.swatches import SWATCHES
 from inventory.tests.factories import ProductVariantFactory
+
+
+@pytest.mark.django_db
+def test_seeded_colors_use_the_preset_swatch_palette():
+    """Seeded colors match the palette managers pick from, so a name looks the same everywhere."""
+    call_command("seed", stdout=StringIO())
+
+    for color, swatch in ProductVariant.objects.exclude(color="").values_list("color", "swatch"):
+        assert SWATCHES.get(color) == swatch, color
 
 
 def snapshot():

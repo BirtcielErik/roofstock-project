@@ -57,6 +57,36 @@ def create_receipt(*, received_by, lines, type=SupplierReceipt.Type.DELIVERY, su
     return result
 
 
+@dataclass(frozen=True)
+class NewColor:
+    """A color to add to a product; ``quantity`` is its starting stock (0 for none)."""
+
+    color: str = ""
+    swatch: str = ""
+    quantity: int = 0
+
+
+@transaction.atomic
+def add_colors(product, *, colors, added_by, date=None):
+    """Create new colors of ``product``, recording any starting stock as one "Opening balance"
+    receipt. Returns that receipt's ``ReceiptResult``, or ``None`` when no color starts with
+    stock."""
+    lines = []
+    for new in colors:
+        variant = ProductVariant.objects.create(product=product, color=new.color, swatch=new.swatch)
+        if new.quantity:
+            lines.append((variant, new.quantity))
+    if not lines:
+        return None
+    return create_receipt(
+        received_by=added_by,
+        type=SupplierReceipt.Type.OPENING_BALANCE,
+        notes=f"Starting stock for new colors of {product}.",
+        date=date,
+        lines=lines,
+    )
+
+
 HEADER_FIELDS = ("date", "type", "supplier", "reference", "notes")
 
 

@@ -7,7 +7,7 @@ from django.urls import reverse
 
 from accounts.tests.factories import UserFactory
 from core.templatetags.money import usd
-from inventory.models import Product
+from inventory.models import Product, ProductVariant
 from inventory.tests.factories import ProductFactory, ProductVariantFactory
 
 
@@ -69,6 +69,27 @@ def test_archived_products_and_variants_are_excluded(client, warehouse_user):
     assert "Discontinued Vent" not in html
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("role", "sees_archived"),
+    [("manager", True), ("warehouse", False), ("crew_leader", False)],
+)
+def test_show_archived_reveals_archived_items_to_managers_only(client, role, sees_archived):
+    shingles = ProductFactory(name="Timberline HDZ")
+    ProductVariantFactory(product=shingles, color="Charcoal")
+    ProductVariantFactory(product=shingles, color="Hickory", is_active=False)
+    ProductVariantFactory(product__name="Discontinued Vent", product__is_active=False, color="")
+
+    client.force_login(UserFactory(role=role))
+    response = client.get(reverse("inventory:list"), {"archived": "1"})
+    html = response.content.decode()
+
+    assert response.status_code == 200
+    assert "Charcoal" in html
+    assert ("Hickory" in html) is sees_archived
+    assert ("Discontinued Vent" in html) is sees_archived
+
+
 def test_shows_unit_on_hand_and_threshold(client, warehouse_user):
     ProductVariantFactory(
         product__name="Felt",
@@ -126,6 +147,19 @@ def test_seeded_inventory_page_renders_for_each_role(client, role):
 
     assert "GAF Timberline HDZ Shingles" in response.content.decode()
     assert len(response.context["variants"]) > 30
+
+
+@pytest.mark.django_db
+def test_seeded_archived_color_appears_only_under_show_archived(client):
+    call_command("seed", stdout=StringIO())
+    archived = ProductVariant.objects.get(is_active=False)
+    client.force_login(UserFactory(role="manager"))
+
+    default = client.get(reverse("inventory:list")).context["variants"]
+    shown = client.get(reverse("inventory:list"), {"archived": "1"}).context["variants"]
+
+    assert archived not in default
+    assert archived in shown
 
 
 @pytest.mark.django_db
