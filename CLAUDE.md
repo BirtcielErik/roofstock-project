@@ -24,6 +24,7 @@ Internal, login-only Django app that tracks roofing material inventory per produ
 - Forms: `<app>/forms.py`. The receipt line formset (`LineForm`, `LineFormSet`) is the pattern for line entry.
 - Line-entry UI: `inventory/templates/inventory/_receipt_line.html` (+ `_receipt_line_added.html` for the HTMX "Add line" row and out-of-band TOTAL_FORMS), `_variant_label.html`, `_swatch.html`, `_variant_options.html`. Row behavior is in `core/static/js/line-entry.js`.
 - Inventory list: `inventory_list` in `inventory/views.py` (URL params `q`, `sort`, `low`, `archived`, `page`; HTMX requests get `_inventory_results.html`). Filter forms marked `data-url-state` are reset from the URL after Back/Forward by `core/static/js/url-state.js`. Stock status badge (icon + label, Negative beats Low): `inventory/_stock_badge.html`.
+- Jobs: `orders/models.py` (`Job`; names normalized by `normalize_name`, unique on `Lower(name)`), `orders/views.py` (`job_list` follows the inventory-list pattern: URL params `q`, `status`, `sort`, `page`; HTMX requests get `_job_results.html`; create/edit; manager-only POST close/reopen honoring a safe `next`). Job type-ahead for the order form: `job_search` → `orders/_job_options.html` (active jobs only, `data-job-option`/`data-job-id`).
 - Shared templates: `core/templates/core/base.html`, `_navbar.html`. Money filter: `core/templatetags/money.py` (`usd`).
 - Tests: `<app>/tests/`. Factories in `accounts/tests/factories.py` and `inventory/tests/factories.py`; `manager` / `warehouse_user` / `crew_leader` fixtures in the root `conftest.py`.
 

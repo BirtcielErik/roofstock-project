@@ -13,6 +13,8 @@ from inventory.models import Product, ProductVariant, SupplierReceipt, SupplierR
 from inventory.services import create_receipt
 from inventory.swatches import SWATCHES
 from inventory.tests.factories import ProductVariantFactory
+from orders.models import Job
+from orders.tests.factories import JobFactory
 
 
 @pytest.mark.django_db
@@ -54,6 +56,7 @@ def snapshot():
                 "quantity",
             )
         ),
+        sorted(Job.objects.values_list("name", "customer", "status", "created_by__username")),
     )
 
 
@@ -142,6 +145,16 @@ def test_seeded_stock_never_dips_below_one(seeded):
         assert running[variant_id] >= 1
 
 
+def test_seed_creates_a_dozen_jobs_some_closed(seeded):
+    today = timezone.localdate()
+    statuses = list(Job.objects.values_list("status", flat=True))
+
+    assert 10 <= len(statuses) <= 14
+    assert 2 <= statuses.count(Job.Status.CLOSED) < len(statuses) - 2
+    oldest = Job.objects.aggregate(first=Min("created_at"))["first"]
+    assert today - timedelta(days=200) <= timezone.localdate(oldest) <= today - timedelta(days=150)
+
+
 def test_seed_runs_without_reset_when_only_a_superuser_exists(db):
     UserFactory(username="admin", is_superuser=True, is_staff=True)
 
@@ -197,6 +210,7 @@ def test_reset_keeps_superusers_and_reproduces_identical_data():
     flashing = ProductVariantFactory(product__name="Shop-made flashing")
     # A receipt protects its variant and user, so reset has to clear history first.
     create_receipt(received_by=admin, supplier="Old supplier", lines=[(flashing, 3)])
+    JobFactory(name="Old job", created_by=UserFactory(username="jo"))
 
     call_command("seed", "--reset", stdout=StringIO())
     first = snapshot()
@@ -207,5 +221,7 @@ def test_reset_keeps_superusers_and_reproduces_identical_data():
     assert "dana" not in usernames()
     assert not Product.objects.filter(name="Shop-made flashing").exists()
     assert not SupplierReceipt.objects.filter(supplier="Old supplier").exists()
+    assert not Job.objects.filter(name="Old job").exists()
+    assert "jo" not in usernames()
     assert {"manager", "user"} <= usernames()
     assert first == second

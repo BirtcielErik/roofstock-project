@@ -1,0 +1,73 @@
+{% comment %}
+Job results: the HTMX target of the filter form and of the pager links. Rendered inside
+job_list.html on a full load and alone for HTMX requests, so both show the same thing.
+{% endcomment %}
+{% if page.object_list %}
+<div class="overflow-x-auto rounded-box border border-base-300">
+  <table class="table table-sm">
+    <thead>
+      <tr>
+        <th>Job</th>
+        <th>Customer</th>
+        <th>Status</th>
+        <th>Created</th>
+        <th><span class="sr-only">Actions</span></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for job in page.object_list %}
+      <tr class="hover:bg-base-200" data-testid="job-row">
+        <td class="font-medium">{{ job.name }}</td>
+        <td>{{ job.customer|default:"—" }}</td>
+        <td>
+          {% if job.is_active %}
+          <span class="badge badge-sm badge-success whitespace-nowrap"><span aria-hidden="true">●</span> Active</span>
+          {% else %}
+          <span class="badge badge-sm badge-ghost whitespace-nowrap"><span aria-hidden="true">✓</span> Closed</span>
+          {% endif %}
+        </td>
+        <td class="whitespace-nowrap">{{ job.created_at|date:"M j, Y" }} · {{ job.created_by.get_full_name|default:job.created_by.username }}</td>
+        <td>
+          <div class="flex justify-end gap-2">
+            <a href="{% url 'orders:job_edit' job.pk %}" class="btn btn-xs btn-info btn-outline">Edit</a>
+            {% if user.is_manager %}
+            <form method="post" action="{% if job.is_active %}{% url 'orders:job_close' job.pk %}{% else %}{% url 'orders:job_reopen' job.pk %}{% endif %}">
+              {% csrf_token %}
+              <input type="hidden" name="next" value="{{ request.get_full_path }}">
+              <button type="submit" class="btn btn-xs btn-outline" data-testid="job-status-button">{% if job.is_active %}Close{% else %}Reopen{% endif %}</button>
+            </form>
+            {% endif %}
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<nav class="mt-4 flex flex-wrap items-center justify-between gap-4" aria-label="Pagination"
+     hx-boost="true" hx-target="#job-results" hx-swap="innerHTML show:#job-results:top">
+  <span class="text-sm opacity-70" data-testid="result-count">
+    {% if page.has_other_pages %}Page {{ page.number }} of {{ page.paginator.num_pages }} · {% endif %}{{ page.paginator.count }} job{{ page.paginator.count|pluralize }}
+  </span>
+  {% if page.has_other_pages %}
+  <div class="join">
+    {% if page.has_previous %}<a class="join-item btn btn-sm" href="{% querystring page=page.previous_page_number %}" data-testid="page-prev">« Previous</a>{% else %}<span class="join-item btn btn-sm btn-disabled">« Previous</span>{% endif %}
+    {% if page.has_next %}<a class="join-item btn btn-sm" href="{% querystring page=page.next_page_number %}" data-testid="page-next">Next »</a>{% else %}<span class="join-item btn btn-sm btn-disabled">Next »</span>{% endif %}
+  </div>
+  {% endif %}
+</nav>
+{% if user.is_manager %}<p class="mt-2 text-xs opacity-60">Closed jobs drop out of the order form's job picker; reopen one to take a late return.</p>{% endif %}
+{% elif filtered %}
+<div class="card bg-base-200">
+  <div class="card-body">
+    <p>No jobs match these filters.</p>
+  </div>
+</div>
+{% else %}
+<div class="card bg-base-200">
+  <div class="card-body">
+    <p>No jobs yet.</p>
+  </div>
+</div>
+{% endif %}

@@ -19,6 +19,7 @@ INSTALLED_APPS = [
     "accounts",
     "core",
     "inventory",
+    "orders",
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",

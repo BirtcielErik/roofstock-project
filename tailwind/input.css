@@ -5,6 +5,7 @@
 @source "../accounts";
 @source "../core";
 @source "../inventory";
+@source "../orders";
 
 /* daisyUI 5 standalone bundle (vendored: tailwind/daisyui.mjs, v5.8.3). */
 @plugin "./daisyui.mjs" {

@@ -28,6 +28,45 @@ Each entry has this shape:
     - **Deviations:** recommendations overridden, follow-up questions asked
     - **Sideways:** failures, wrong turns, and how they were caught
 
+## 2026-12-03 — Implemented Phase 6: jobs
+
+### Prompts
+1. `/implement @prd/roofstock.md @plans/roofstock.md Implement Phase 6`
+2. Go ahead with 1 and 2
+3. Looks right, make it pass
+4. Yes, go ahead with behavior 2 - I'd prefer the error underneath the field
+5. Looks right, make it pass
+6. Yes, go ahead with the rest of the phase
+7. *(Correction, during manual verification)* The active and closed badges do not have colors
+8. *(Correction, during manual verification)* The edit button blends in with the background - please make it stand out
+9. *(Correction, during manual verification)* the primary color's blue is too dark
+10. *(Correction, during manual verification)* Why does the search/sort feature on this page work differently from the one on the inventory page? The two should be the same
+11. Manual checks pass, go ahead and finish the phase
+
+### Summary
+- **Outcome:**
+  - **New `orders` app** with the `Job` model: name, customer, status (Active / Closed), created at, and created by (`PROTECT`).
+  - **TDD cycle 1, unique names ignoring case and spacing:** `normalize_name` trims the ends and collapses inner runs of spaces, and `Job.save()` applies it. A `UniqueConstraint(Lower("name"))` backs this up in the database. `JobForm.clean_name` checks for duplicates (excluding the job being edited), so the error shows under the Name field.
+  - **TDD cycle 2, close and reopen:** both are manager-only (`manager_required`) and POST-only. They redirect back to the list through a `next` value that is checked to be on this site.
+  - **Jobs list:** follows the inventory-list pattern: an HTMX filter form with search (job or customer), sort (active first, name, newest, oldest) and status. Results come from the `_job_results.html` partial, the URL is pushed, the response varies on `HX-Request`, and `url-state.js` handles Back/Forward. 25 per page.
+  - **Create and edit:** any employee may create or edit a job, closed ones included. Editing never changes status.
+  - **Job type-ahead:** `/jobs/search/` lists active jobs only, ready for the Phase 7 order form.
+  - **Other wiring:** the Jobs navbar link now points at the jobs list. Jobs are in Django admin. The Tailwind build now scans the `orders` folder.
+  - **Seed:** 12 jobs over the last 6 months, 5 of them closed, with backdated creation dates. Reset removes jobs before users.
+  - **Docs:** CLAUDE.md's file map covers jobs.
+  - **Checks:** 212 tests, Ruff lint and format clean.
+- **Deviations:**
+  - **TDD scope:** I proposed three behaviors; the user approved two. The active-only type-ahead was tested normally instead.
+  - **Name error moved under the field:** the database constraint put the error in the form-wide alert. At the user's request, I added an explicit check in `clean_name`. The cycle-1 assertion became `form.errors["name"]`, approved in the same prompt.
+  - **"Ignoring spaces" interpretation:** I took it to mean collapsing inner spaces as well as trimming the ends, and said so before the test was approved.
+  - **Deleting a job with orders:** the plan defers this check to Phase 7, when orders exist.
+- **Sideways:**
+  - **Migration regenerated from the shell:** after adding the constraint, I deleted the uncommitted `0001_jobs.py` with a shell command and regenerated it. That goes against the "edit files with Edit/Write" rule, and I said so at the time.
+  - **Badges had no color (found in the browser):** `tailwind/input.css` only scans the folders it lists, so classes used only in `orders` templates were never compiled. Fixed by adding `@source "../orders"`. The `analytics` and `api` apps will need the same line.
+  - **Edit button styling took two tries:** ghost was invisible and primary was too dark. Settled on `btn-info btn-outline`.
+  - **Jobs list didn't match the inventory list:** I first built it as a plain form with a Filter button and no sort, instead of reusing the established pattern. The user caught it, and it was rebuilt on the inventory pattern with sort and HTMX tests.
+  - **PROMPTS.md edit failed once:** my first anchor didn't match the file's indentation, as in Phase 5. This time I checked the result and retried before staging.
+
 ## 2026-12-03 — Implemented Phase 5: inventory search, sort, filter, pagination and badges
 
 ### Prompts

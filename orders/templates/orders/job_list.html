@@ -1,0 +1,50 @@
+{% extends "core/base.html" %}
+{% load static %}
+
+{% block title %}Jobs{% endblock %}
+{% block scripts %}<script src="{% static 'js/url-state.js' %}" defer></script>{% endblock %}
+
+{% block content %}
+<div class="mb-4 flex flex-wrap items-center gap-3">
+  <h1 class="text-2xl font-bold">Jobs</h1>
+  <a href="{% url 'orders:job_create' %}" class="btn btn-primary btn-sm">+ New job</a>
+</div>
+
+{% comment %}
+Same pattern as the inventory list: every control lives in one GET form, so the URL always holds
+the whole view. Without JavaScript the form submits normally; with HTMX it swaps only the results
+and pushes the URL. Changing any filter drops the page number. hx-history="false" plus
+data-url-state keep Back/Forward showing current data with controls matching the URL.
+{% endcomment %}
+<form id="job-filters" action="{% url 'orders:job_list' %}" method="get" role="search" hx-history="false" data-url-state
+      class="mb-4 flex flex-wrap items-end gap-3"
+      hx-get="{% url 'orders:job_list' %}" hx-target="#job-results" hx-push-url="true"
+      hx-trigger="submit, input changed delay:300ms from:#job-q, change from:#job-sort, change from:#job-status">
+  <fieldset class="fieldset py-0">
+    <legend class="fieldset-legend">Search</legend>
+    <input type="search" id="job-q" name="q" value="{{ query }}" placeholder="Job or customer"
+           class="input input-sm w-64" autocomplete="off">
+  </fieldset>
+  <fieldset class="fieldset py-0">
+    <legend class="fieldset-legend">Sort by</legend>
+    <select id="job-sort" name="sort" class="select select-sm w-52">
+      {% for value, label in sorts.items %}
+      <option value="{{ value }}"{% if value == sort %} selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </fieldset>
+  <fieldset class="fieldset py-0">
+    <legend class="fieldset-legend">Status</legend>
+    <select id="job-status" name="status" class="select select-sm w-36" data-testid="status-filter">
+      {% for value, label in status_filters.items %}
+      <option value="{{ value }}"{% if value == status %} selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </fieldset>
+  <noscript><button type="submit" class="btn btn-sm">Apply</button></noscript>
+</form>
+
+<div id="job-results" aria-live="polite">
+  {% include "orders/_job_results.html" %}
+</div>
+{% endblock %}

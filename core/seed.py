@@ -2,7 +2,7 @@
 
 Kept separate from the test factories. A fixed random seed makes every run on the same day
 identical; dates are relative to today so the history always looks recent. All stock comes
-from receipts created through the real receipt service. Later phases add jobs and orders.
+from receipts created through the real receipt service. Phase 7 adds orders against the jobs.
 """
 
 import random
@@ -16,6 +16,7 @@ from django.utils import timezone
 from accounts.models import User
 from inventory.models import Product, ProductVariant, SupplierReceipt, SupplierReceiptLine
 from inventory.services import create_receipt
+from orders.models import Job
 
 DEMO_PASSWORD = "roofstock-demo"
 DEMO_USERNAMES = ("manager", "user")
@@ -99,6 +100,7 @@ def has_existing_data() -> bool:
     return (
         Product.objects.exists()
         or SupplierReceipt.objects.exists()
+        or Job.objects.exists()
         or User.objects.filter(is_superuser=False).exists()
     )
 
@@ -118,6 +120,7 @@ def reset():
     # History first: its foreign keys protect variants and users.
     SupplierReceiptLine.objects.all().delete()
     SupplierReceipt.objects.all().delete()
+    Job.objects.all().delete()
     ProductVariant.objects.all().delete()
     Product.objects.all().delete()
     User.objects.filter(is_superuser=False).delete()
@@ -125,11 +128,12 @@ def reset():
 
 @transaction.atomic
 def build():
-    """Create the demo accounts, catalog and receipt history. Assumes an empty database."""
+    """Create the demo accounts, catalog, receipt history and jobs. Assumes an empty database."""
     rng = random.Random(RANDOM_SEED)
-    manager = _create_users()
+    manager, warehouse = _create_users()
     targets = _create_catalog(rng)
     _create_receipts(rng, manager, targets, today=timezone.localdate())
+    _create_jobs(manager, warehouse)
 
 
 def _create_users():
@@ -149,7 +153,7 @@ def _create_users():
     for user in (manager, warehouse):
         user.set_password(DEMO_PASSWORD)
         user.save()
-    return manager
+    return manager, warehouse
 
 
 def _create_catalog(rng) -> dict[ProductVariant, int]:
@@ -236,3 +240,36 @@ def _create_receipts(rng, manager, targets, today):
     )
     for date, kwargs, lines in sorted(events, key=lambda event: event[0]):
         create_receipt(received_by=manager, date=date, lines=lines, **kwargs)
+
+
+# (name, customer, days ago it was created, closed?). Older jobs are mostly finished.
+# fmt: off
+JOBS = [
+    ("Henderson Tear-Off",          "Mark & Lisa Henderson",      175, True),
+    ("Oak Ridge Elementary Reroof", "Canyon ISD",                 168, True),
+    ("Ramirez Hail Claim",          "Sofia Ramirez",              150, True),
+    ("Patel Duplex",                "Raj Patel",                  131, True),
+    ("Westgate Plaza Repairs",      "Westgate Property Mgmt",     117, False),
+    ("Thompson Ranch House",        "Bill Thompson",               96, True),
+    ("Lakeside Church Reroof",      "Lakeside Community Church",   84, False),
+    ("Nguyen Garage & Porch",       "Anh Nguyen",                  63, False),
+    ("Miller Storm Damage",         "Dana Miller",                 49, False),
+    ("Sunset Apartments Bldg C",    "Sunset Apartments LLC",       35, False),
+    ("Garcia Skylight & Valley",    "Luis Garcia",                 18, False),
+    ("Brooks New Construction",     "Brooks Homes",                 6, False),
+]
+# fmt: on
+
+
+def _create_jobs(manager, warehouse):
+    """About a dozen jobs over the last six months; the older ones are mostly closed."""
+    now = timezone.now()
+    for i, (name, customer, days_ago, closed) in enumerate(JOBS):
+        job = Job.objects.create(
+            name=name,
+            customer=customer,
+            status=Job.Status.CLOSED if closed else Job.Status.ACTIVE,
+            created_by=manager if i % 3 == 0 else warehouse,
+        )
+        # created_at is auto-set on insert; backdate it so the list looks like real history.
+        Job.objects.filter(pk=job.pk).update(created_at=now - timedelta(days=days_ago))
