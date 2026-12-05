@@ -28,6 +28,34 @@ Each entry has this shape:
     - **Deviations:** recommendations overridden, follow-up questions asked
     - **Sideways:** failures, wrong turns, and how they were caught
 
+## 2026-12-04 — Reviewed README.md for grading; added demo logins, project structure and REST API sections
+
+### Prompts
+1. This application is for a class project - README.md needs enough information in it that my professor can use it to succesfully test my entire project. Please suggest any needed additions to README.md
+2. Add short sections for 1, 4, and project structure
+3. Update PROMPTS.md
+
+### Summary
+- **Outcome:**
+  - **Suggestions only, at first:** I read `README.md`, `core/seed.py`, the URL configs, `pyproject.toml` and the manager-only views, then proposed six additions without editing anything:
+    1. demo logins
+    2. prerequisites (Python 3.14, internet for the first Tailwind build)
+    3. a feature walkthrough checklist
+    4. a REST API section
+    5. a note on what the tests cover
+    6. smaller items: project structure, design rules, doc pointers, troubleshooting
+  - **`README.md` additions:**
+    - **Demo logins:** the shared password `roofstock-demo` and a table of `manager` and `user` with what each role can see.
+    - **Project structure:** a table of the six apps, plus pointers to `config/`, the PRD, the plan and `prototypes/`.
+    - **REST API:** the docs at `/api/docs/`, `curl` commands to get a token and use it, a table of endpoints with filters and manager-only actions, and a note that there's no DELETE and price fields are left out for non-managers.
+  - **Checks:** I confirmed in `api/views.py` and `config/settings.py` that `?low=true`, `?include_archived=true` and `?search=` work. I didn't run the `curl` commands or view the rendered Markdown. Nothing was committed.
+- **Deviations:**
+  - **Partial take-up:** the user chose demo logins, the REST API and project structure. The prerequisites, walkthrough, test notes, design rules and troubleshooting were left out.
+  - **One unrequested line:** I added "Open http://127.0.0.1:8000/ and log in." under Setup. It comes from the prerequisites suggestion, which wasn't chosen.
+- **Sideways:**
+  - **README changed between reads:** my first edit failed because the user had edited `README.md` in the meantime: they commented each setup command, switched it to `seed --reset`, added test and lint commands, and removed the Development section. I re-read the file and put the new sections after the setup notes, leaving the user's changes alone.
+  - **PROMPTS.md edit failed once:** my first anchor had the wrong indentation for the entry-shape example, as in Phases 5 and 6. I retried with the Phase 9 heading as the anchor.
+
 ## 2026-12-04 — Implemented Phase 9: REST API
 
 ### Prompts
