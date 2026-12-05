@@ -8,6 +8,7 @@ from django.utils import timezone
 
 from accounts.models import User
 from accounts.tests.factories import UserFactory
+from analytics import queries as analytics
 from core import seed
 from inventory.models import Product, ProductVariant, SupplierReceipt, SupplierReceiptLine
 from inventory.services import create_receipt
@@ -283,3 +284,17 @@ def test_reset_keeps_superusers_and_reproduces_identical_data():
     assert "jo" not in usernames() and "kim" not in usernames()
     assert {"manager", "user"} <= usernames()
     assert first == second
+
+
+def test_seeded_history_fills_every_analytics_figure(seeded):
+    """Every range has costs, returns, jobs and weekly activity, and some colors need reordering."""
+    for range_key in analytics.RANGES:
+        s = analytics.slice_for(range_key)
+        totals = analytics.summary(s)
+        assert totals.net_cost > 0
+        assert totals.returned_cost > 0
+        assert totals.order_count > 0 and totals.jobs_supplied > 0
+        assert len(analytics.usage(s)) > 1
+        assert len(analytics.job_costs(s)) > 1
+        assert sum(w.cost > 0 for w in analytics.weekly(s)) > 1
+    assert analytics.reorder_list()

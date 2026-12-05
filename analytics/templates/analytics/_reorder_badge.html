@@ -1,0 +1,8 @@
+{% comment %}Reorder status: icon + label, never color alone. Negative and Low match inventory/_stock_badge.html.{% endcomment %}
+{% if status == "negative" %}
+<span class="badge badge-error badge-sm gap-1 whitespace-nowrap" data-testid="badge-negative"><svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v4m0 4h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>Negative</span>
+{% elif status == "low" %}
+<span class="badge badge-warning badge-sm gap-1 whitespace-nowrap" data-testid="badge-low"><svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14m0 0-6-6m6 6 6-6"/></svg>Low</span>
+{% elif status == "running_out" %}
+<span class="badge badge-accent badge-sm gap-1 whitespace-nowrap" data-testid="badge-running-out" title="Under 3 weeks of stock left"><svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path stroke-linecap="round" stroke-linejoin="round" d="M12 7v5l3 2"/></svg>&lt;3 wks</span>
+{% endif %}

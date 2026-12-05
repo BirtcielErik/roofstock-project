@@ -3,7 +3,7 @@
 <li><a href="{% url 'orders:order_list' %}" class="{% if ns == 'orders' and 'order' in request.resolver_match.url_name %}menu-active{% endif %}">Material Orders</a></li>
 {% if user.is_manager %}
 <li><a href="{% url 'inventory:receipt_list' %}" class="{% if ns == 'inventory' and 'receipt' in request.resolver_match.url_name %}menu-active{% endif %}">Supplier Receipts</a></li>
-<li><a href="/analytics/">Analytics</a></li>
+<li><a href="{% url 'analytics:dashboard' %}" class="{% if ns == 'analytics' %}menu-active{% endif %}">Analytics</a></li>
 {% endif %}
 {% if user.is_staff %}
 <li><a href="{% url 'admin:index' %}">Admin</a></li>

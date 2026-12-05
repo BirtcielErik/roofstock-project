@@ -28,6 +28,42 @@ Each entry has this shape:
     - **Deviations:** recommendations overridden, follow-up questions asked
     - **Sideways:** failures, wrong turns, and how they were caught
 
+## 2026-12-04 — Implemented Phase 8: Analytics dashboard
+
+### Prompts
+1. `/implement @prd/roofstock.md @plans/roofstock.md Implement Phase 8`
+2. Go ahead with 1 and 2
+3. Approved, make it pass
+4. Yes, move on to behavior 2
+5. Approved, make it pass
+6. Yes, build the rest of Phase 8
+7. *(Correction, during manual verification)* When a product is under 3 weeks, it causes the Reorder list to have a sideways scroll bar - can we change the width of that badge so that it does not cause that tab to have to scroll?
+8. *(Correction)* It is still too wide
+9. That fixed it, manual checks pass
+
+### Summary
+- **Outcome:**
+  - **Query functions:** a new `analytics` app with no models. `analytics/queries.py` builds every figure from order lines at their saved prices (sends add, returns subtract) over a `Slice`: an inclusive date range plus an optional product. It has `summary`, `usage`, `weekly`, `job_costs`, `reorder_list` and `slice_for` (last 30 / 90 days, 6 months, year to date).
+  - **TDD cycle 1, net material cost:** uses saved prices, subtracts returns, counts both ends of the range, and narrows to one product.
+  - **TDD cycle 2, reorder rule:** flags `negative`, `low` (at or below threshold) or `running_out` (under 3 weeks at the net pace of the last 8 weeks). Each color gets only its most urgent status. Archived colors are left out. The date filter never applies.
+  - **Dashboard (`/analytics/`, managers only):**
+    - Laid out like prototype variant A: a filter row, five summary tiles, and a 2×2 grid of panels.
+    - The panels are top products by cost, cost per week, cost per job (top 10), and the reorder list.
+    - Choosing one product switches the charts to units and per-color breakdowns, and narrows the reorder list to that product.
+    - The filters are a plain GET form that reloads the page. Bad values fall back to the defaults.
+  - **Charts:** Chart.js 4.6.2 is vendored. `core/static/js/analytics.js` draws a single blue series with exact-value tooltips. The server-rendered tables show first; the Chart/Table toggle appears once a chart is drawn, and the chosen view is remembered.
+  - **Navbar:** the Analytics link points to the dashboard and highlights there. `tailwind/input.css` now scans `analytics`.
+  - **Checks:** 287 tests (query, view, permission, and a seed test that the demo history fills every figure in every range), Ruff lint and format clean.
+- **Deviations:**
+  - **Two TDD behaviors, not three:** I proposed three (net cost, reorder rule, weekly buckets). The user approved the first two, so the weekly buckets were tested normally.
+  - **Decisions inside the reorder test:** archived colors are excluded, and only the most urgent status is shown. I flagged both when presenting the test, and the user approved it.
+  - **Reorder panel has no chart**, following the prototype, though the plan says every panel has a toggle. I reported this after building.
+  - **No HTMX on the dashboard:** I chose full page reloads, to keep Back/Forward simple with charts on the page.
+- **Sideways:**
+  - **Stray code and test arithmetic:** I left a dead `if False` expression in the week labels, a `28 - 27` day in a fixture, and an off-by-one 6-month date in a test. I caught and fixed all three before running the tests.
+  - **Lint:** a long line, import order and two formatting differences, fixed by hand with the Edit tool.
+  - **Reorder list scrolled sideways (found in the browser):** shortening the "Under 3 wks" badge to "<3 wks" (with a hover title) wasn't enough. The table went from six columns to five: color and unit under the product name, threshold under on hand as "min N", and shorter headers.
+
 ## 2026-12-04 — Implemented Phase 7: material orders
 
 ### Prompts
