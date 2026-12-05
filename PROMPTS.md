@@ -28,6 +28,39 @@ Each entry has this shape:
     - **Deviations:** recommendations overridden, follow-up questions asked
     - **Sideways:** failures, wrong turns, and how they were caught
 
+## 2026-12-04 — Implemented Phase 9: REST API
+
+### Prompts
+1. `/implement @prd/roofstock.md @plans/roofstock.md Implement Phase 9`
+2. yes, go ahead
+3. yes, make it pass
+4. yes, go ahead
+5. yes, make it pass
+6. yes, go ahead
+7. yes, make it pass
+8. yes, go ahead
+9. manual checks pass, go ahead
+
+### Summary
+- **Outcome:**
+  - **New `api` app** under `/api/v1/`, using token and session auth. Token auth is listed first, so anonymous requests get 401 with `WWW-Authenticate: Token` instead of a login redirect.
+  - **Endpoints:**
+    - `auth/token/` and `me/` (username, role, `is_manager`).
+    - Read-only `variants/` (search, ordering, 25 per page, `?low=true`, `?include_archived=true`).
+    - `jobs/` (list, create, edit; names trimmed and unique ignoring case; status changes only through manager-only `close`/`reopen`).
+    - `orders/` and manager-only `receipts/` (list, detail, create, PUT and PATCH with nested lines, `edits` history). There is no DELETE anywhere (405).
+  - **Writes:** every write goes through `create_order` / `update_order` / `create_receipt` / `update_receipt` and returns `warnings`. Service errors become 400 `non_field_errors` with the web's messages. A closed job is rejected on the `job` field. PATCH without `lines` keeps the saved lines. Receipts follow the web's type rule: no new opening balances, and an existing one keeps its type.
+  - **TDD cycle 1, order create:** stock moves exactly as on the web (sends, a send past zero, a return), with the negative-stock warning returned.
+  - **TDD cycle 2, receipt update:** stock moves by the difference for changed, added and removed lines, and the edit is logged with who and what changed.
+  - **TDD cycle 3, price confidentiality:** `ManagerOnlyFieldsMixin` drops `price`, `unit_price` and `line_total` for non-managers in every response, nested lines and write responses included.
+  - **Docs:** drf-spectacular schema at `/api/schema/` and Swagger UI at `/api/docs/`, both behind the site login. The schema validates with `--fail-on-warn`.
+  - **Checks:** 326 tests (39 new API tests), Ruff lint and format clean. CLAUDE.md's file map has an API entry.
+- **Deviations:** None. All three proposed TDD behaviors were approved as written, and nothing was corrected during manual verification.
+- **Sideways:**
+  - **Login exemption:** I first exempted every API route from `LoginRequiredMiddleware` with a loop over the URL patterns. The docs test then showed that the schema view was public to anonymous users: DRF already marks its views `login_required = False`, so the loop did nothing and the docs were unprotected. I removed the loop and wrapped the two docs views in `login_required`.
+  - **Swagger UI loads from a CDN** (drf-spectacular's default), unlike the vendored HTMX and Chart.js. I flagged this to the user and left it as is.
+  - **Lint:** one long line in a test and one formatting difference, fixed by hand with the Edit tool.
+
 ## 2026-12-04 — Implemented Phase 8: Analytics dashboard
 
 ### Prompts
