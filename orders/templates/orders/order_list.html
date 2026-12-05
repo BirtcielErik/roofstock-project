@@ -1,0 +1,64 @@
+{% extends "core/base.html" %}
+{% load money %}
+
+{% block title %}Material Orders{% endblock %}
+
+{% block content %}
+<div class="mb-4 flex flex-wrap items-center justify-between gap-4">
+  <h1 class="text-2xl font-bold">Material Orders</h1>
+  <a href="{% url 'orders:order_create' %}" class="btn btn-primary">+ New order</a>
+</div>
+
+{% if page.object_list %}
+<div class="overflow-x-auto rounded-box border border-base-300">
+  <table class="table table-sm">
+    <thead>
+      <tr>
+        <th>#</th>
+        <th>Date</th>
+        <th>Job</th>
+        <th class="text-right">Lines</th>
+        <th class="text-right">Sent</th>
+        <th class="text-right">Returned</th>
+        {% if user.is_manager %}<th class="text-right">Net cost</th>{% endif %}
+        <th>Entered by</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for o in page.object_list %}
+      <tr class="hover:bg-base-200" data-testid="order-row">
+        <td><a class="link link-hover" href="{% url 'orders:order_detail' o.pk %}">#{{ o.pk }}</a></td>
+        <td class="whitespace-nowrap">{{ o.date|date:"M j, Y" }}</td>
+        <td>
+          {{ o.job.name }}
+          {% if not o.job.is_active %}<span class="badge badge-sm badge-ghost ml-1">Closed</span>{% endif %}
+        </td>
+        <td class="text-right tabular-nums">{{ o.line_count }}</td>
+        <td class="text-right tabular-nums">{% if o.sent %}{{ o.sent }}{% else %}<span class="opacity-40">—</span>{% endif %}</td>
+        <td class="text-right tabular-nums">{% if o.returned %}<span class="text-info">↩ {{ o.returned }}</span>{% else %}<span class="opacity-40">—</span>{% endif %}</td>
+        {% if user.is_manager %}<td class="text-right tabular-nums">{{ o.total_cost|usd }}</td>{% endif %}
+        <td>{{ o.created_by.get_full_name|default:o.created_by.username }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% if page.has_other_pages %}
+<div class="mt-4 flex items-center justify-between gap-4">
+  <span class="text-sm opacity-70">Page {{ page.number }} of {{ page.paginator.num_pages }} · {{ page.paginator.count }} orders</span>
+  <div class="join">
+    {% if page.has_previous %}<a class="join-item btn btn-sm" href="?page={{ page.previous_page_number }}">« Newer</a>{% else %}<span class="join-item btn btn-sm btn-disabled">« Newer</span>{% endif %}
+    {% if page.has_next %}<a class="join-item btn btn-sm" href="?page={{ page.next_page_number }}">Older »</a>{% else %}<span class="join-item btn btn-sm btn-disabled">Older »</span>{% endif %}
+  </div>
+</div>
+{% endif %}
+<p class="mt-2 text-xs opacity-60">Sent and returned are unit counts across all lines.{% if user.is_manager %} Net cost uses the prices saved on each line; returns subtract.{% endif %}</p>
+{% else %}
+<div class="card bg-base-200">
+  <div class="card-body">
+    <p>No material orders yet.</p>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

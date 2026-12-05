@@ -1,6 +1,7 @@
-// Line-entry tables (supplier receipts now, material orders later).
+// Line-entry tables (supplier receipts and material orders).
 // HTMX fetches type-ahead results and new rows; this script handles what happens inside a row:
-// picking a result, changing or removing it, the "removes stock" hint, and money totals.
+// picking a result, changing or removing it, the negative-quantity hint ("Removes stock" on
+// receipts, "Return" on orders), the "leaves stock at" hint (orders), and money totals.
 (() => {
   const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
   const DASH = '<span class="opacity-40">—</span>';
@@ -8,6 +9,13 @@
   const variantInput = (row) => row.querySelector("input[type=hidden][name$='-variant']");
   // The row's own cells only: open result options carry the same data-* attributes.
   const cell = (row, name) => row.querySelector(`:scope > td[data-${name}]`);
+  // Lines already saved on the order being edited, by variant id: {qty, price}. The on-hand
+  // count already includes a saved quantity, and a saved line keeps its saved price.
+  let savedLines;
+  const saved = (variantId) => {
+    savedLines ??= JSON.parse(document.getElementById("saved-lines")?.textContent || "{}");
+    return savedLines[variantId];
+  };
 
   function showPicked(row, picked) {
     row.querySelector("[data-picked]").classList.toggle("hidden", !picked);
@@ -45,7 +53,7 @@
       option.querySelector("[data-variant-label]").innerHTML;
     cell(row, "on-hand").textContent = option.dataset.onHand;
     const price = cell(row, "price");
-    if (price) price.dataset.price = option.dataset.price ?? "";
+    if (price) price.dataset.price = saved(option.dataset.variantId)?.price ?? option.dataset.price ?? "";
     showPicked(row, true);
     closeResults(row);
     row.querySelector("[data-line-qty]")?.focus();
@@ -67,6 +75,7 @@
   function update(row) {
     const qty = Number.parseInt(row.querySelector("[data-line-qty]")?.value, 10);
     row.querySelector("[data-negative-hint]")?.classList.toggle("hidden", !(qty < 0));
+    updateStockHint(row, qty);
 
     const priceCell = cell(row, "price");
     const totalCell = cell(row, "line-total");
@@ -80,6 +89,20 @@
       }
     }
     updateTotal(row.closest("[data-line-table]"));
+  }
+
+  // Warn before saving when a line would leave stock below zero. The table's data-sign says
+  // which way a positive quantity moves stock (-1 on orders). Saving is still allowed.
+  function updateStockHint(row, qty) {
+    const hint = row.querySelector("[data-stock-hint]");
+    if (!hint) return;
+    const sign = Number.parseInt(row.closest("[data-line-table]")?.dataset.sign ?? "1", 10);
+    const onHand = Number.parseInt(cell(row, "on-hand").textContent, 10);
+    const already = saved(variantInput(row).value)?.qty ?? 0;
+    const after = onHand + sign * (qty - already);
+    const short = !Number.isNaN(onHand) && !Number.isNaN(qty) && after < 0;
+    hint.textContent = short ? `⚠ Leaves stock at ${after}. You can still save.` : "";
+    hint.classList.toggle("hidden", !short);
   }
 
   function updateTotal(table) {

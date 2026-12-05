@@ -7,7 +7,8 @@
     {% for job in jobs %}
     <li>
       <button type="button" role="option" class="flex items-center gap-2 text-left"
-              data-job-option data-job-id="{{ job.pk }}" data-job-name="{{ job.name }}">
+              data-job-option data-job-id="{{ job.pk }}" data-job-name="{{ job.name }}"
+              data-job-customer="{{ job.customer }}">
         <span class="flex-1 font-medium">{{ job.name }}</span>
         {% if job.customer %}<span class="text-xs opacity-60">{{ job.customer }}</span>{% endif %}
       </button>
@@ -15,6 +16,6 @@
     {% endfor %}
   </ul>
   {% else %}
-  <div class="rounded-box border border-base-300 bg-base-100 p-3 text-sm opacity-70 shadow-xl">No active jobs match</div>
+  <div class="rounded-box border border-base-300 bg-base-100 p-3 text-sm shadow-xl"><span class="opacity-70">No active jobs match</span></div>
   {% endif %}
 {% endif %}

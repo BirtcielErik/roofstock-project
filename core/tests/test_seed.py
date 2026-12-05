@@ -13,7 +13,8 @@ from inventory.models import Product, ProductVariant, SupplierReceipt, SupplierR
 from inventory.services import create_receipt
 from inventory.swatches import SWATCHES
 from inventory.tests.factories import ProductVariantFactory
-from orders.models import Job
+from orders.models import Job, MaterialOrder, MaterialOrderEdit, MaterialOrderLine
+from orders.services import create_order
 from orders.tests.factories import JobFactory
 
 
@@ -57,6 +58,18 @@ def snapshot():
             )
         ),
         sorted(Job.objects.values_list("name", "customer", "status", "created_by__username")),
+        sorted(
+            MaterialOrderLine.objects.values_list(
+                "order__date",
+                "order__job__name",
+                "order__created_by__username",
+                "variant__product__name",
+                "variant__color",
+                "quantity",
+                "unit_price",
+            )
+        ),
+        sorted(MaterialOrderEdit.objects.values_list("order__job__name", "changes")),
     )
 
 
@@ -96,15 +109,47 @@ def test_seed_builds_curated_catalog(seeded):
     assert 2 <= len(low) <= 6
 
 
-def test_every_colors_stock_equals_the_sum_of_its_receipt_lines(seeded):
-    received = dict(
-        SupplierReceiptLine.objects.values("variant")
-        .annotate(total=Sum("quantity"))
-        .values_list("variant", "total")
+def _totals(lines):
+    return dict(
+        lines.values("variant").annotate(total=Sum("quantity")).values_list("variant", "total")
     )
 
+
+def test_every_colors_stock_equals_its_receipt_lines_minus_its_order_lines(seeded):
+    received = _totals(SupplierReceiptLine.objects)
+    ordered = _totals(MaterialOrderLine.objects)
+
+    assert ordered  # orders really moved stock
     for variant in ProductVariant.objects.all():
-        assert variant.quantity == received.get(variant.pk, 0), str(variant)
+        expected = received.get(variant.pk, 0) - ordered.get(variant.pk, 0)
+        assert variant.quantity == expected, str(variant)
+
+
+def test_seed_creates_six_months_of_orders_and_returns(seeded):
+    today = timezone.localdate()
+    orders = MaterialOrder.objects.all()
+    span = orders.aggregate(first=Min("date"), last=Max("date"))
+
+    assert orders.count() >= 25
+    assert today - timedelta(days=185) <= span["first"] <= today - timedelta(days=150)
+    assert span["last"] == today
+    returns = orders.filter(lines__quantity__lt=0).distinct()
+    assert returns.count() >= 8
+    # Closed jobs keep their orders, late returns included.
+    assert returns.filter(job__status=Job.Status.CLOSED).exists()
+    assert set(orders.values_list("created_by__username", flat=True)) == {"manager", "user"}
+    # Every order line carries its product's price, so Analytics has costs.
+    for line in MaterialOrderLine.objects.select_related("variant__product"):
+        assert line.unit_price == line.variant.product.price
+    # A couple of orders show an edit in their history.
+    assert 1 <= MaterialOrderEdit.objects.count() <= 3
+    for edit in MaterialOrderEdit.objects.all():
+        assert edit.changes and "→" in edit.changes[0]
+
+
+def test_every_order_is_dated_after_its_job_started(seeded):
+    for order in MaterialOrder.objects.select_related("job"):
+        assert order.date >= timezone.localdate(order.job.created_at), order
 
 
 def test_every_color_starts_with_one_opening_balance(seeded):
@@ -137,10 +182,21 @@ def test_receipts_cover_about_six_months(seeded):
 
 
 def test_seeded_stock_never_dips_below_one(seeded):
-    """Replaying receipts in date order, no color's running stock goes under 1."""
+    """Replaying receipts and orders in date order (receipts first on a shared day, as the
+    seed plans them), no color's running stock goes under 1."""
+    moves = [
+        (day, 0, pk, variant, quantity)
+        for day, pk, variant, quantity in SupplierReceiptLine.objects.values_list(
+            "receipt__date", "pk", "variant", "quantity"
+        )
+    ] + [
+        (day, 1, pk, variant, -quantity)
+        for day, pk, variant, quantity in MaterialOrderLine.objects.values_list(
+            "order__date", "pk", "variant", "quantity"
+        )
+    ]
     running = {}
-    lines = SupplierReceiptLine.objects.order_by("receipt__date", "receipt__pk", "pk")
-    for variant_id, quantity in lines.values_list("variant", "quantity"):
+    for _, _, _, variant_id, quantity in sorted(moves):
         running[variant_id] = running.get(variant_id, 0) + quantity
         assert running[variant_id] >= 1
 
@@ -210,7 +266,9 @@ def test_reset_keeps_superusers_and_reproduces_identical_data():
     flashing = ProductVariantFactory(product__name="Shop-made flashing")
     # A receipt protects its variant and user, so reset has to clear history first.
     create_receipt(received_by=admin, supplier="Old supplier", lines=[(flashing, 3)])
-    JobFactory(name="Old job", created_by=UserFactory(username="jo"))
+    old_job = JobFactory(name="Old job", created_by=UserFactory(username="jo"))
+    # An order protects its job, variant and author too.
+    create_order(job=old_job, created_by=UserFactory(username="kim"), lines=[(flashing, 1)])
 
     call_command("seed", "--reset", stdout=StringIO())
     first = snapshot()
@@ -222,6 +280,6 @@ def test_reset_keeps_superusers_and_reproduces_identical_data():
     assert not Product.objects.filter(name="Shop-made flashing").exists()
     assert not SupplierReceipt.objects.filter(supplier="Old supplier").exists()
     assert not Job.objects.filter(name="Old job").exists()
-    assert "jo" not in usernames()
+    assert "jo" not in usernames() and "kim" not in usernames()
     assert {"manager", "user"} <= usernames()
     assert first == second

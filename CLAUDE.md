@@ -20,7 +20,8 @@ Internal, login-only Django app that tracks roofing material inventory per produ
 
 ## File map
 
-- Stock services: `inventory/services.py` (`create_receipt`, `update_receipt`, `validate_lines`); orders' services will live in `orders/services.py`.
+- Stock services: `inventory/services.py` (`create_receipt`, `update_receipt`, `validate_lines`); `orders/services.py` (`create_order`, `update_order`; + sends, − returns; closed jobs refused).
+- Material orders: `orders/views.py` (list, detail, create/edit through `order_form_page`; prices manager-only); order line row `orders/_order_line.html` (on-hand hidden when editing); job picker JS `core/static/js/job-picker.js`.
 - Forms: `<app>/forms.py`. The receipt line formset (`LineForm`, `LineFormSet`) is the pattern for line entry.
 - Line-entry UI: `inventory/templates/inventory/_receipt_line.html` (+ `_receipt_line_added.html` for the HTMX "Add line" row and out-of-band TOTAL_FORMS), `_variant_label.html`, `_swatch.html`, `_variant_options.html`. Row behavior is in `core/static/js/line-entry.js`.
 - Inventory list: `inventory_list` in `inventory/views.py` (URL params `q`, `sort`, `low`, `archived`, `page`; HTMX requests get `_inventory_results.html`). Filter forms marked `data-url-state` are reset from the URL after Back/Forward by `core/static/js/url-state.js`. Stock status badge (icon + label, Negative beats Low): `inventory/_stock_badge.html`.

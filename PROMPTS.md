@@ -28,6 +28,55 @@ Each entry has this shape:
     - **Deviations:** recommendations overridden, follow-up questions asked
     - **Sideways:** failures, wrong turns, and how they were caught
 
+## 2026-12-04 — Implemented Phase 7: material orders
+
+### Prompts
+1. `/implement @prd/roofstock.md @plans/roofstock.md Implement Phase 7`
+2. approved, go ahead
+3. approved, make it pass
+4. keep it, move on to behavior 2
+5. approved, make it pass
+6. move on to behavior 3
+7. approved, make it pass
+8. leave it, go ahead with the rest of the phase
+9. *(Correction, during manual verification)* The quantiity calculation is wrong when editing an order
+10. When I click edit on Order #40, it shows 99 HDZ charcoal on hand, I change the quantity to -1, when I save the before and after column should show 99 -> 100, but instead it shows 99 -> 105. The main inventory page shows 105 on hand as well
+11. When editing a material order, do not show the "on hand" column.
+12. *(Correction, during manual verification)* When searching for a job name - if no jobs match, that drop down is transparent and shows the text behind it
+13. manual checks pass, go ahead
+
+### Summary
+- **Outcome:**
+  - **Models:** `MaterialOrder` (job, date, created by), `MaterialOrderLine` (variant, non-zero quantity, `unit_price` snapshot) and `MaterialOrderEdit` (who, when, a readable list of changes). History foreign keys use `PROTECT`, and the database enforces one line per color per order and no zero quantities.
+  - **TDD cycle 1, sends and returns move stock:** in `create_order`, + sends material out (stock goes down) and − returns it (stock goes up). A line that leaves stock below zero is saved with a warning. Each line reports its before → after stock.
+  - **TDD cycle 2, lines keep their saved price:** a new line copies the product's current price. `update_order` keeps an edited line's saved price; added lines take today's price.
+  - **TDD cycle 3, closed jobs are refused:** creating an order on a closed job, editing an order whose job has since closed, or moving an order to a closed job all raise `ValidationError`, and nothing is saved.
+  - **Editing:** `update_order` replaces the full line set (and optionally the job), moves stock by the difference, locks the order while saving, and logs a `MaterialOrderEdit`. Saving with no changes writes nothing.
+  - **Order pages, open to all employees:**
+    - A list: newest first, 25 per page, with Sent and Returned columns, plus Net cost for managers.
+    - A detail page: return badges, before → after stock shown once after saving, a closed-job note, and Edit history.
+    - Create and edit forms: a job type-ahead (`core/static/js/job-picker.js`, active jobs only) and the receipt line-entry pattern. A "↩ Return" label appears on negative quantities, and a "⚠ Leaves stock at X" hint shows before saving; it takes the saved quantity into account on edits.
+    - Prices and totals show for managers only, in templates, in the saved-lines JSON and in the type-ahead. Orders can't be deleted.
+  - **Navbar and admin:** the Material Orders link goes to the list. Orders are read-only in admin; a superuser can still delete one as a dev escape hatch.
+  - **Seed:** now replays six months of history day by day through the services:
+    - 22 deliveries, 3 stock counts and 39 job orders, including returns.
+    - 2 orders entered with a typo and later fixed with an edit.
+    - 4 colors end at low stock.
+    - Jobs are created active and closed after their last order, so closed jobs still show late returns.
+  - **Checks:** 270 tests, Ruff lint and format clean.
+- **Deviations:**
+  - **Return that leaves stock negative:** I asked whether a return that still leaves stock below zero should warn. The user kept the warning (prompt 4).
+  - **Job not reloaded in `create_order`:** I offered to reload the job inside the transaction to catch one closed at the same moment. The user said to leave it (prompt 8).
+  - **"Wrong quantity" on edit was the designed behavior:** the line had been +5. Changing it to −1 undoes the send of 5 and returns 1, so 99 → 105 is correct, and the edit history showed "+5 → −1". I explained that an edit's quantity is the line's new total, not an extra amount. Rather than change the math, the user had the "On hand" column hidden on the edit page, for the starting rows and for rows from "+ Add line". The cell stays hidden in each row so the stock hint keeps working. The type-ahead still shows each color's on-hand count.
+  - **Additions not in the plan:** a `date` field on orders (the seed backdates them; the form uses today), the `/orders/new/line/` route for "Add line", and the read-only admin.
+- **Sideways:**
+  - **Database access errors:** two view-test fixtures were missing `db` and failed on first run. It was a mechanical fix.
+  - **Seed typo orders never matched:** the seed looked up which orders to make typos on with `id()` of a freshly built tuple, which never matches. Fixed by comparing the event objects themselves.
+  - **Seed stats script:** piping a script into `manage.py shell` failed because of the file's byte-order mark and the interactive console. I ran it with `shell -c` instead.
+  - **Lint:** an unused loop variable, long lines and formatting differences, fixed by hand with the Edit tool.
+  - **See-through "no results" box (found in the browser):** `opacity-70` was on the whole box, so its background faded too. Only the text is faded now. The variant type-ahead's "No matches" box had the same bug since Phase 3 and got the same fix.
+  - **Context compacted:** the session ran out of context once and continued from a summary.
+
 ## 2026-12-03 — Implemented Phase 6: jobs
 
 ### Prompts

@@ -1,0 +1,46 @@
+{% load money %}
+{% comment %}
+  One material order line. Context: line (a LineForm, with unit_price set by the view for
+  rows it draws), optional autofocus, editing (true on an order's edit page: hides on hand).
+  Price cells exist only for managers.
+  Behaviour (pick, change, remove, hints, totals) lives in core/static/js/line-entry.js.
+{% endcomment %}
+{% with v=line.selected_variant %}
+<tr data-line-row>
+  <td class="min-w-72 align-top">
+    {{ line.variant }}
+    <div data-picked class="flex items-center gap-2 {% if not v %}hidden{% endif %}">
+      <span data-picked-label class="min-w-0 flex-1">{% if v %}{% include "inventory/_variant_label.html" with variant=v %}{% endif %}</span>
+      <button type="button" class="btn btn-ghost btn-xs" data-change-variant>Change</button>
+    </div>
+    <div data-search class="relative {% if v %}hidden{% endif %}">
+      <input type="search" name="q" class="input input-sm w-full {% if line.variant.errors %}input-error{% endif %}"
+             placeholder="Search product or color… e.g. “timb char”" autocomplete="off"
+             aria-label="Product or color"{% if autofocus %} autofocus{% endif %}
+             hx-get="{% url 'inventory:variant_search' %}"
+             hx-trigger="input changed delay:250ms, search"
+             hx-target="next [data-results]" hx-sync="this:replace">
+      {# Fixed, and placed under the input by line-entry.js, so the table's scroll box can't clip it. #}
+      <div data-results class="fixed z-50 overflow-y-auto rounded-box"></div>
+    </div>
+    {% for error in line.variant.errors %}<div class="mt-1 text-sm text-error">{{ error }}</div>{% endfor %}
+  </td>
+  {# On an edit the column is hidden (it already reflects this order); the cell stays for the stock hint. #}
+  <td class="text-right tabular-nums align-top{% if editing %} hidden{% endif %}" data-on-hand>{% if v %}{{ v.quantity }}{% else %}<span class="opacity-40">—</span>{% endif %}</td>
+  <td class="align-top">
+    <div class="flex items-center gap-2">
+      {{ line.quantity }}
+      <span class="badge badge-sm badge-info whitespace-nowrap hidden" data-negative-hint>↩ Return</span>
+    </div>
+    <div class="mt-1 text-xs text-warning hidden" data-stock-hint></div>
+    {% for error in line.quantity.errors %}<div class="mt-1 text-sm text-error">{{ error }}</div>{% endfor %}
+  </td>
+  {% if user.is_manager %}
+  <td class="text-right tabular-nums align-top" data-price="{% if v %}{{ line.unit_price }}{% endif %}">{% if v %}{{ line.unit_price|usd }}{% else %}<span class="opacity-40">—</span>{% endif %}</td>
+  <td class="text-right tabular-nums align-top" data-line-total><span class="opacity-40">—</span></td>
+  {% endif %}
+  <td class="align-top">
+    <button type="button" class="btn btn-ghost btn-xs" data-remove-line aria-label="Remove line" title="Remove line">✕</button>
+  </td>
+</tr>
+{% endwith %}

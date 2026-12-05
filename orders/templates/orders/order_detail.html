@@ -1,0 +1,108 @@
+{% extends "core/base.html" %}
+{% load money %}
+
+{% block title %}Order #{{ order.pk }}{% endblock %}
+
+{% block content %}
+<div class="breadcrumbs text-sm">
+  <ul>
+    <li><a href="{% url 'orders:order_list' %}">Material Orders</a></li>
+    <li>#{{ order.pk }}</li>
+  </ul>
+</div>
+<div class="mb-4 flex flex-wrap items-center justify-between gap-4">
+  <h1 class="text-2xl font-bold">Order #{{ order.pk }}</h1>
+  <div class="flex gap-2">
+    <a href="{% url 'orders:order_edit' order.pk %}" class="btn btn-primary btn-sm">Edit</a>
+    <a href="{% url 'orders:order_create' %}" class="btn btn-outline btn-sm">+ New order</a>
+  </div>
+</div>
+
+{% if not order.job.is_active %}
+<div role="alert" class="alert alert-soft mb-4 text-sm" data-testid="job-closed-note">
+  <span>{{ order.job.name }} is closed. A manager must reopen the job before this order can be edited.</span>
+</div>
+{% endif %}
+
+<div class="card mb-4 bg-base-200">
+  <div class="card-body">
+    <dl class="grid gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div>
+        <dt class="text-xs uppercase opacity-60">Job</dt>
+        <dd>{{ order.job.name }}{% if not order.job.is_active %} <span class="badge badge-sm badge-ghost">Closed</span>{% endif %}</dd>
+      </div>
+      <div><dt class="text-xs uppercase opacity-60">Customer</dt><dd>{{ order.job.customer|default:"—" }}</dd></div>
+      <div><dt class="text-xs uppercase opacity-60">Date</dt><dd>{{ order.date|date:"M j, Y" }}</dd></div>
+      <div><dt class="text-xs uppercase opacity-60">Entered by</dt><dd>{{ order.created_by.get_full_name|default:order.created_by.username }} · {{ order.created_at|date:"M j, Y g:i A" }}</dd></div>
+    </dl>
+  </div>
+</div>
+
+<div class="overflow-x-auto rounded-box border border-base-300">
+  <table class="table table-sm">
+    <thead>
+      <tr>
+        <th>Product / color</th>
+        <th>Unit</th>
+        <th class="text-right">Qty</th>
+        {% if just_saved %}<th class="text-right">Stock before → after</th>{% endif %}
+        {% if user.is_manager %}
+        <th class="text-right">Price / unit</th>
+        <th class="text-right">Line total</th>
+        {% endif %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr data-testid="order-line">
+        <td>{% include "inventory/_variant_label.html" with variant=row.line.variant %}</td>
+        <td>{{ row.line.variant.product.get_unit_display }}</td>
+        <td class="text-right tabular-nums whitespace-nowrap">
+          {% if row.line.is_return %}<span class="badge badge-sm badge-info mr-1" data-testid="return-badge">↩ Return</span>{{ row.line.quantity }}{% else %}+{{ row.line.quantity }}{% endif %}
+        </td>
+        {% if just_saved %}
+        <td class="text-right tabular-nums whitespace-nowrap" data-testid="stock-change">
+          {% if row.change %}{{ row.change.0 }} → <strong class="{% if row.change.1 < 0 %}text-error{% endif %}">{{ row.change.1 }}</strong>{% else %}—{% endif %}
+        </td>
+        {% endif %}
+        {% if user.is_manager %}
+        <td class="text-right tabular-nums">{{ row.line.unit_price|usd }}</td>
+        <td class="text-right tabular-nums">{{ row.line.line_total|usd }}</td>
+        {% endif %}
+      </tr>
+      {% endfor %}
+    </tbody>
+    {% if user.is_manager %}
+    <tfoot>
+      <tr>
+        <th colspan="{% if just_saved %}5{% else %}4{% endif %}" class="text-right">Net total</th>
+        <th class="text-right tabular-nums">{{ order.total_cost|usd }}</th>
+      </tr>
+    </tfoot>
+    {% endif %}
+  </table>
+</div>
+<p class="mt-3 text-sm opacity-70">
+  + is material sent to the job; ↩ Return is material that came back to the shop.
+  To fix a mistake, edit the order: stock moves by the difference and the edit is logged below.
+  {% if user.is_manager %}Prices are the supplier cost saved when each line was added; returns subtract.{% endif %}
+</p>
+
+<h2 class="mt-6 mb-2 text-lg font-semibold">Edit history</h2>
+{% if edits %}
+<ul class="space-y-3" data-testid="edit-history">
+  {% for edit in edits %}
+  <li class="rounded-box border border-base-300 p-3">
+    <div class="text-sm opacity-70">
+      {{ edit.edited_at|date:"M j, Y g:i A" }} · {{ edit.edited_by.get_full_name|default:edit.edited_by.username }}
+    </div>
+    <ul class="mt-1 list-inside list-disc text-sm">
+      {% for change in edit.changes %}<li>{{ change }}</li>{% endfor %}
+    </ul>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="text-sm opacity-60">Not edited since it was entered.</p>
+{% endif %}
+{% endblock %}
